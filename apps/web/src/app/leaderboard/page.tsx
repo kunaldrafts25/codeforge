@@ -35,26 +35,33 @@ export default function LeaderboardPage() {
     total: 0,
     page: 1,
     totalPages: 1,
-    asOfTime: new Date().toISOString(),
+    asOfTime: '',
   })
   const [loading, setLoading] = useState(true)
+  const [error, setError] = useState('')
+  const [loaded, setLoaded] = useState(false)
   const [page, setPage] = useState(1)
   const revisionRef = useRef<string>()
 
   const fetchLeaderboard = useCallback(async () => {
     try {
       setLoading(true)
+      setError('')
       const res = await api.get('/leaderboard', {
         params: { page, limit: 50, revision: page > 1 ? revisionRef.current : undefined },
       })
       revisionRef.current = res.data.revision
       setData(res.data)
+      setLoaded(true)
     } catch (err) {
       if (isAxiosError(err) && err.response?.status === 409 && page > 1) {
         revisionRef.current = undefined
+        setLoaded(false)
         setPage(1)
         return
       }
+      setLoaded(false)
+      setError('The rankings could not be loaded. Try again to see official standings.')
       logger.error('Failed to fetch leaderboard:', err)
     } finally {
       setLoading(false)
@@ -81,7 +88,14 @@ export default function LeaderboardPage() {
             Official pairwise Elo ratings calculated from ICPC rated contest performances.
           </p>
         </div>
-        <div className="text-xs text-muted-foreground">{data.total} active rated competitors</div>
+        {loaded && !loading && !error ? (
+          <div className="text-xs text-muted-foreground text-right">
+            <p>{data.total} active rated competitors</p>
+            {data.asOfTime && !Number.isNaN(Date.parse(data.asOfTime)) ? (
+              <p>As of {new Date(data.asOfTime).toLocaleString()}</p>
+            ) : null}
+          </div>
+        ) : null}
       </div>
 
       <div className="bg-card border border-border rounded-2xl overflow-hidden shadow-sm">
@@ -98,10 +112,17 @@ export default function LeaderboardPage() {
               </tr>
             </thead>
             <tbody className="divide-y divide-border">
-              {loading ? (
+              {loading || (!loaded && !error) ? (
                 <tr>
                   <td colSpan={6} className="px-6 py-16 text-center text-muted-foreground">
                     Loading standings...
+                  </td>
+                </tr>
+              ) : error ? (
+                <tr>
+                  <td colSpan={6} className="px-6 py-16 text-center text-muted-foreground">
+                    <p role="alert">{error}</p>
+                    <button type="button" onClick={() => void fetchLeaderboard()} className="mt-4 px-4 py-2 border border-border rounded-lg font-medium">Retry rankings</button>
                   </td>
                 </tr>
               ) : data.users.length === 0 ? (
@@ -115,7 +136,7 @@ export default function LeaderboardPage() {
                   <tr key={user.userId} className="hover:bg-muted/30 transition-colors">
                     <td className="px-6 py-4">
                       <div className="w-8 h-8 flex items-center justify-center">
-                        {getRankBadge(user.rank)}
+                        <span aria-hidden="true">{getRankBadge(user.rank)}</span><span className="sr-only">Rank {user.rank}</span>
                       </div>
                     </td>
                     <td className="px-6 py-4">
@@ -155,7 +176,7 @@ export default function LeaderboardPage() {
         </div>
 
         {/* Pagination */}
-        {data.totalPages > 1 && (
+        {loaded && !error && data.totalPages > 1 && (
           <div className="p-4 border-t border-border flex items-center justify-between text-xs text-muted-foreground">
             <div>
               Page {data.page} of {data.totalPages}

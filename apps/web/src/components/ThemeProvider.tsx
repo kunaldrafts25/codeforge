@@ -23,8 +23,12 @@ export function ThemeProvider({ children }: { children: React.ReactNode }) {
 
   useEffect(() => {
     setMounted(true)
-    const saved = localStorage.getItem('theme') as Theme | null
-    if (saved) setTheme(saved)
+    try {
+      const saved = localStorage.getItem('theme')
+      if (saved === 'light' || saved === 'dark' || saved === 'system') setTheme(saved)
+    } catch {
+      // Appearance remains available for this session if storage is blocked.
+    }
   }, [])
 
   useEffect(() => {
@@ -42,7 +46,11 @@ export function ThemeProvider({ children }: { children: React.ReactNode }) {
 
     root.classList.add(resolved)
     setResolvedTheme(resolved)
-    localStorage.setItem('theme', theme)
+    try {
+      localStorage.setItem('theme', theme)
+    } catch {
+      // Storage availability must not prevent appearance changes.
+    }
   }, [theme, mounted])
 
   useEffect(() => {
