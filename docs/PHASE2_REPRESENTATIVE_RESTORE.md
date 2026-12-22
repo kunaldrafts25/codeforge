@@ -27,10 +27,14 @@ The script creates a fresh random loopback PostgreSQL project/database and
 local synthetic secrets, applies all 11 migrations, seeds original synthetic
 fixtures, and waits for actual worker readiness. It runs the existing real
 practice author/reviewer/candidate browser fixture, stops its own worker and
-explicitly disables practice execution before the existing Phase 1 and
-disabled practice browser fixtures. It checks that actual accepted validation
+explicitly disables practice execution. It checks that actual accepted validation
 and submission receipts exist before doing a logical pg_dump/pg_restore into
-a second disposable database. No candidate source is run outside the
+a second disposable database. The existing Phase 1 and disabled-practice
+browser regressions then run against the original disposable database with
+execution disabled. Both restore and legacy browser regression remain mandatory;
+a legacy failure still fails the job but cannot erase the separately observed
+restore result. The restore represents real-worker browser data before the
+unrelated legacy browser adds its own records. No candidate source is run outside the
 isolated judge.
 
 The fingerprint enumerates exactly all 47 Prisma models plus the migration
@@ -47,6 +51,11 @@ independent daily and club database fixtures remain separate evidence.
 
 Source review confirmed the 48 expected table names exactly match tables
 created by the 11 migrations and the Prisma models plus migration ledger.
-Bash syntax passed; actual PostgreSQL execution, real browser and restore
-are pending the authorized test-only run. No launch or production approval
+The first representative run 51087874368 applied all 11 migrations and passed
+real-worker and disabled-practice browsers, but the Phase 1 browser hit its
+180-second overall timeout before restore. The test now logs fixed milestones
+and observed bounded rate-limit windows and has a 360-second case budget,
+without changing action deadlines, auth requirements or server rate limits.
+Bash syntax passed; reordered restore and legacy-browser results remain
+pending the authorized test-only run. No launch or production approval
 is implied.

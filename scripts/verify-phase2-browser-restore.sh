@@ -82,10 +82,9 @@ done
 [[ $ready == 1 ]] || { echo 'Fixture worker readiness timed out' >&2; exit 1; }
 # Actual real worker reference validation, publication, candidate submissions.
 pnpm exec playwright test --config playwright.judge.config.ts
+echo 'PASS: actual representative live-worker browser'
 stopWorker
 export FORGE_PRACTICE_ENABLED=0
-# Default Phase 1 and disabled-practice browsers; no live judge capability.
-pnpm exec playwright test
 # Ensure the representative database actually contains real worker receipts,
 # not merely seeded or fabricated accepted metadata.
 receipt="$("${compose[@]}" exec -T postgres psql -qAt -U phase2 -d "$database" -v ON_ERROR_STOP=1 <<'SQL'
@@ -108,4 +107,10 @@ after="$("${compose[@]}" exec -T postgres psql -qAt -U phase2 -d "$restore" -v O
 [[ "$before" == "$after" ]] || { echo 'Representative all-table restore mismatch' >&2; exit 1; }
 printf '%s\n' "$before"
 "${compose[@]}" exec -T postgres sha256sum /tmp/phase2-browser-restore.dump
-echo 'PASS: actual real-worker browser, Phase 1 and disabled browser, 48-table representative logical restore; no 1000-job restore claim.'
+echo 'PASS: 48-table representative logical restore of actual real-worker browser data; no 1000-job restore claim.'
+# The unrelated legacy regression is still mandatory. The independently
+# observed restore proof remains visible if this browser assertion fails.
+echo 'START: Phase 1 and disabled-practice browser regression (execution disabled)'
+pnpm exec playwright test
+echo 'PASS: Phase 1 and disabled-practice browser regression'
+echo 'PASS: representative real-worker browser, logical restore and legacy regression.'

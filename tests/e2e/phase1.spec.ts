@@ -1,22 +1,43 @@
+/* eslint-disable no-console -- Emit fixed synthetic fixture milestones and bounded throttle status only. */
 import { expect, test, type Page } from '@playwright/test'
 import { prisma, type Prisma } from '../../packages/db/src/index'
 
 const apiOrigin = 'http://localhost:5000'
 const mailOrigin = 'http://127.0.0.1:8025'
 const reviewerPassword = process.env.SEED_REVIEWER_PASSWORD
+const diagnosticPages = new WeakSet<Page>()
+const milestone = (stage: string) => console.log(JSON.stringify({ event: 'phase1.fixture_stage', stage }))
+
+function observeFixtureThrottle(page: Page) {
+  if (diagnosticPages.has(page)) return
+  diagnosticPages.add(page)
+  page.on('console', message => {
+    // Only the helper's exact fixed marker and bounded numeric window are
+    // forwarded; never include arbitrary page messages, URLs or payloads.
+    const match = /^CF_PHASE1_RATE_WAIT:(\d+(?:\.\d+)?):(retry-after|fallback-window)$/.exec(message.text())
+    if (!match) return
+    const seconds = Number(match[1])
+    if (Number.isFinite(seconds) && seconds >= 1 && seconds <= 60)
+      console.log(JSON.stringify({ event: 'phase1.fixture_throttle', status: 429, seconds, source: match[2] }))
+  })
+}
 
 async function browserApi(page: Page, method: string, path: string, body?: unknown) {
+  observeFixtureThrottle(page)
   return page.evaluate(
     async ({ method, path, body, apiOrigin }) => {
       async function pacedFetch(url: string, init: RequestInit) {
         let response = await fetch(url, init)
         if (response.status === 429) {
           // CORS may hide Retry-After; the configured global window is one minute.
-          const waitSeconds = Number(response.headers.get('Retry-After') ?? 60)
+          const retryAfter = response.headers.get('Retry-After')
+          const waitSeconds = Number(retryAfter ?? 60)
           if (!Number.isFinite(waitSeconds) || waitSeconds > 60) {
             throw new Error('Rate-limit wait exceeds this test helper budget')
           }
-          await new Promise(resolve => setTimeout(resolve, Math.max(1, waitSeconds) * 1000))
+          const seconds = Math.max(1, waitSeconds)
+          console.info(`CF_PHASE1_RATE_WAIT:${seconds}:${retryAfter === null ? 'fallback-window' : 'retry-after'}`)
+          await new Promise(resolve => setTimeout(resolve, seconds * 1000))
           response = await fetch(url, init)
         }
         return response
@@ -104,6 +125,10 @@ test('review, mail, candidate resume, isolated score, withdrawal and access rule
   browser,
   request,
 }) => {
+  // Several independent fixture requests already respect a bounded 60s rate
+  // window; allow those waits without altering per-action or production limits.
+  test.setTimeout(360_000)
+  milestone('begin')
   if (!reviewerPassword) throw new Error('SEED_REVIEWER_PASSWORD is required')
   await request.delete(`${mailOrigin}/messages`)
   const reviewer = await browser.newContext()
@@ -139,6 +164,7 @@ test('review, mail, candidate resume, isolated score, withdrawal and access rule
     await reviewerPage.getByRole('button', { name: 'Publish reviewed test' }).focus()
     await reviewerPage.keyboard.press('Enter')
     await expect(reviewerPage.getByText(/published\. The audit log/)).toBeVisible()
+    milestone('reviewer-published')
 
     const suffix = Date.now().toString(36)
     const password = `PilotPass${suffix}1!`
@@ -227,6 +253,7 @@ test('review, mail, candidate resume, isolated score, withdrawal and access rule
       (await prisma.quizAttempt.findUniqueOrThrow({ where: { id: attemptId } })).rawScore
     ).toBe(2)
 
+    milestone('candidate-journey-complete')
     const other = await browser.newContext()
     const otherPage = await other.newPage()
     try {
@@ -293,11 +320,14 @@ test('review, mail, candidate resume, isolated score, withdrawal and access rule
       await other.close()
     }
 
+    milestone('isolated-candidate-complete')
     const expired = await browser.newContext()
     const expiredPage = await expired.newPage()
     try {
       const expiredEmail = `expired-${suffix}@codeforge.test`
+      milestone('expired-candidate-register-begin')
       await registerAndLogin(expiredPage, expiredEmail, `expired_${suffix}`, password)
+      milestone('expired-candidate-login-complete')
       const started = await browserApi(expiredPage, 'POST', '/quiz/tests/reasoning-demo/start')
       expect(started.status).toBe(200)
       const expiredId = started.body.attemptId
@@ -337,6 +367,7 @@ test('review, mail, candidate resume, isolated score, withdrawal and access rule
           })
         ).status
       ).toBe(200)
+      milestone('timeout-and-reset-request-complete')
       let resetBody = ''
       await expect
         .poll(async () => {
@@ -369,6 +400,8 @@ test('review, mail, candidate resume, isolated score, withdrawal and access rule
         ).status
       ).toBe(400)
       expect((await browserApi(expiredPage, 'GET', '/auth/me')).status).toBe(401)
+      milestone('reset-confirmed-replay-denied-old-session-revoked')
+      milestone('replacement-login-begin')
       await expiredPage.goto('/login')
       const submitReplacementLogin = async () => {
         await expiredPage.getByLabel('Email').fill(expiredEmail)
@@ -399,18 +432,22 @@ test('review, mail, candidate resume, isolated score, withdrawal and access rule
         const retryAfter = replacementLogin.headers()['retry-after'] ?? ''
         expect(code, 'Replacement login must not retry an account lock').not.toBe('ACCOUNT_LOCKED')
         expect(/^(?:[1-9]|[1-5][0-9]|60)$/.test(retryAfter), `Login HTTP 429 (${code}) requires explicit bounded Retry-After`).toBe(true)
+        console.log(JSON.stringify({ event: 'phase1.replacement_login_throttle', status: 429, seconds: Number(retryAfter) }))
         await expiredPage.waitForTimeout(Number(retryAfter) * 1000)
         replacementLogin = await submitReplacementLogin()
       }
       const loginCode = replacementLogin.status() === 200 ? 'OK' : await safeLoginCode(replacementLogin)
+      console.log(JSON.stringify({ event: 'phase1.replacement_login_status', status: replacementLogin.status(), code: loginCode }))
       expect(replacementLogin.status(), `Replacement login response: ${loginCode}`).toBe(200)
       await expect(expiredPage).toHaveURL(/aptitude/)
+      milestone('replacement-login-navigation-complete')
       const refreshRace = await Promise.all([
         browserApi(expiredPage, 'POST', '/auth/refresh'),
         browserApi(expiredPage, 'POST', '/auth/refresh'),
       ])
       expect(refreshRace.some(response => response.status === 200)).toBe(true)
       expect(refreshRace.every(response => [200, 401].includes(response.status))).toBe(true)
+      milestone('refresh-race-complete')
       const expiredAttempt = await prisma.quizAttempt.findUniqueOrThrow({
         where: { id: expiredId },
       })
@@ -424,10 +461,12 @@ test('review, mail, candidate resume, isolated score, withdrawal and access rule
       ).toBe(1)
       expect((await browserApi(expiredPage, 'POST', '/auth/logout')).status).toBe(200)
       expect((await browserApi(expiredPage, 'GET', '/auth/me')).status).toBe(401)
+      milestone('logout-revocation-complete')
     } finally {
       await expired.close()
     }
 
+    milestone('expired-candidate-context-closed')
     await reviewerPage.reload()
     await reviewerPage
       .getByLabel('Withdrawal reason')
@@ -436,6 +475,7 @@ test('review, mail, candidate resume, isolated score, withdrawal and access rule
     await expect(reviewerPage.getByText(/withdrawn\. Existing results/)).toBeVisible()
     expect((await browserApi(page, 'POST', '/quiz/tests/reasoning-demo/start')).status).toBe(404)
     expect((await browserApi(page, 'GET', `/quiz/attempts/${attemptId}/result`)).status).toBe(200)
+    milestone('withdrawal-regression-complete')
   } finally {
     await prisma.quizQuestion.update({
       where: { id: original.id },
