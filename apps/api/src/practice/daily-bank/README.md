@@ -223,3 +223,38 @@ credential access occurred. A local checkout test and isolated PostgreSQL
 writer/actual concurrent transactions remain mandatory before integrating
 any production entry point. Real independent gVisor qualification is still
 unavailable; this module does not certify it.
+
+
+## Guarded actual PostgreSQL writer fixture
+
+After applying all migrations and generating the Prisma client, use an
+**empty disposable loopback database named exactly
+`codeforge_daily_writer_fixture`**. The test deliberately commits synthetic
+rows in that database to test genuine independent transactions and
+append-only behavior. It does not drop/reset/delete data; discard the
+disposable database separately after reviewing the results. Never point
+this fixture at a production, shared or customer database.
+
+From `apps/api`, for example (replace only the local test login/port):
+
+    CODEFORGE_DAILY_WRITER_FIXTURE=1 DATABASE_URL='postgresql://fixture:fixture@127.0.0.1:55432/codeforge_daily_writer_fixture?connection_limit=4' pnpm exec tsx src/practice/daily-bank/daily-writer-postgres-fixture.mjs
+
+The fixture rejects missing explicit opt-in, non-loopback hosts, any other
+database name or unapproved URL options before importing the database client.
+It separately verifies PostgreSQL reports the exact database/public schema
+and a loopback TCP address, locks all touched tables during seed, and checks
+they are empty before creating generated synthetic IDs and data. A bounded
+runtime binding callback matches only the generated synthetic fixture
+receipt; no actual judge execution, qualification, network service beyond
+local PostgreSQL, or public route is started. It checks actual parser and
+reference validation receipts, invalid operator/authority/approval/rights
+and private release, real rollback after a successful insert whose fixture
+binding expires (bounded database sleep, not a fabricated clock), racing
+Serializable writes with a two-party bounded barrier, exact immutable
+replay, withdrawn release and tombstone. The UTC midnight transition is
+tested in the pure source tests, not by changing an actual database clock.
+Run at least 30 seconds away from midnight.
+
+Source syntax check passed with Node 24.24.0; negative name guard exited 1
+before importing Prisma using a deliberately incorrect test-only DSN.
+Actual PostgreSQL execution remains pending operator-side local verification.
