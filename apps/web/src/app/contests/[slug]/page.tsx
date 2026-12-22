@@ -8,6 +8,7 @@ import { isAxiosError } from 'axios'
 import { beginStandings, boundedRetrySeconds, emptyStandings, finishStandings,
   parseStandings, problemCell, visibleStandings } from '@/lib/contest-standings'
 import { cn } from '@/lib/utils'
+import { createDetailReadGate } from '@/lib/contest-detail-read'
 import { useAuth } from '@/lib/auth'
 import { parseContestSummary, isUtcInstant, registrationState, registrationErrorMessage, canRequestWithdrawal, schedulePhase, statusLabel, utcDate, type ContestSummary } from '@/lib/contest-discovery'
 import styles from '../contest.module.css'
@@ -71,7 +72,10 @@ function ContestDetail() {
   const [detailError, setDetailError] = useState('')
   const [serverNow, setServerNow] = useState(0)
   const serverAnchor = useRef({ epoch:0, monotonic:0 })
-  const detailSerial = useRef(0)
+  const detailGate = useRef(createDetailReadGate()).current
+  const detailScope = typeof slug === 'string' ? slug + ':' + (user?.id ?? 'guest') : ''
+  const [detailRetryAt, setDetailRetryAt] = useState<number | null>(null)
+  const ownerId = user?.id
   const [busy, setBusy] = useState(false)
   const [actionError, setActionError] = useState('')
   const [actionNotice, setActionNotice] = useState('')
@@ -90,8 +94,8 @@ function ContestDetail() {
 
   const draftKey = useCallback(
     (problem: ContestProblem, lang: string) =>
-      user ? `codeforge:contest-draft:${user.id}:${slug}:${problem.problemId}:${lang}` : null,
-    [slug, user]
+      ownerId ? `codeforge:contest-draft:${ownerId}:${slug}:${problem.problemId}:${lang}` : null,
+    [slug, ownerId]
   )
   const saveDraft = (value: string) => {
     setCode(value)
@@ -132,37 +136,51 @@ function ContestDetail() {
     [draftKey]
   )
 
-  const fetchContest = useCallback(async () => {
-    if (authLoading || typeof slug !== 'string') return
-    const serial = ++detailSerial.current
-    try {
-      const res = await api.get(`/contests/${slug}`)
-      if (serial !== detailSerial.current) return
-      const summary = parseContestSummary(res.data)
-      if (summary.slug !== slug || !isUtcInstant(res.data.serverTime) || !Array.isArray(res.data.problems)) throw new Error('Contest details unavailable')
-      const nextContest: Contest = { ...summary, serverTime:res.data.serverTime, problems:res.data.problems }
-      const epoch = Date.parse(nextContest.serverTime)
-      serverAnchor.current = { epoch, monotonic:performance.now() }
-      setServerNow(epoch)
-      setContest(nextContest)
-      setDetailError('')
-      const identity = `${slug}:${user?.id ?? 'guest'}`
-      if (nextContest.problems?.length) {
-        if (loadedIdentity.current !== identity || !selectedLabel.current) {
-          loadedIdentity.current = identity
-          openProblem(nextContest.problems[0]!, 'cpp')
-        } else {
-          const updated = nextContest.problems.find(p => p.label === selectedLabel.current)
-          if (updated) setSelectedProblem(updated)
+  const fetchContest = useCallback((replace = false) => {
+    if (authLoading || typeof slug !== 'string') return Promise.resolve()
+    return detailGate.read(detailScope, replace, async read => {
+      try {
+        const res = await api.get(`/contests/${slug}`, { signal: read.signal })
+        if (!read.current()) return
+        const summary = parseContestSummary(res.data)
+        if (summary.slug !== slug || !isUtcInstant(res.data.serverTime) || !Array.isArray(res.data.problems)) throw new Error('Contest details unavailable')
+        const nextContest: Contest = { ...summary, serverTime:res.data.serverTime, problems:res.data.problems }
+        const epoch = Date.parse(nextContest.serverTime)
+        serverAnchor.current = { epoch, monotonic:performance.now() }
+        setServerNow(epoch)
+        setContest(nextContest)
+        setDetailError('')
+        setDetailRetryAt(null)
+        const identity = detailScope
+        if (nextContest.problems?.length) {
+          if (loadedIdentity.current !== identity || !selectedLabel.current) {
+            loadedIdentity.current = identity
+            openProblem(nextContest.problems[0]!, 'cpp')
+          } else {
+            const updated = nextContest.problems.find(p => p.label === selectedLabel.current)
+            if (updated) setSelectedProblem(updated)
+          }
         }
+      } catch (err) {
+        if (!read.current()) return
+        const statusCode = isAxiosError(err) ? err.response?.status : undefined
+        const seconds = statusCode === 429 && isAxiosError(err)
+          ? boundedRetrySeconds(err.response?.headers['retry-after']) : null
+        setDetailRetryAt(seconds === null ? null : Date.now() + seconds * 1000)
+        setDetailError(statusCode === 404 ? 'Contest not found.' : statusCode === 429
+          ? 'Contest details are temporarily rate limited. Try again when available.'
+          : 'Contest details could not be verified. Try again.')
+      } finally {
+        if (read.current()) setLoading(false)
       }
-    } catch (err) {
-      if (serial === detailSerial.current) setDetailError(isAxiosError(err) && err.response?.status === 404
-        ? 'Contest not found.' : 'Contest details could not be verified. Try again.')
-    } finally {
-      if (serial === detailSerial.current) setLoading(false)
-    }
-  }, [slug, authLoading, user?.id, openProblem])
+    })
+  }, [slug, authLoading, detailScope, openProblem, detailGate])
+
+  useEffect(() => {
+    if (detailRetryAt === null) return
+    const timer = setTimeout(() => setDetailRetryAt(null), Math.max(0, detailRetryAt-Date.now()))
+    return () => clearTimeout(timer)
+  }, [detailRetryAt])
 
   const fetchStandings = useCallback(async () => {
     if (authLoading || typeof slug !== 'string' || !standingsScope) return
@@ -220,8 +238,10 @@ function ContestDetail() {
   }, [board.retryAt, standingsScope])
 
   useEffect(() => {
+    const release = detailGate.mount(detailScope)
     void fetchContest()
-  }, [fetchContest])
+    return release
+  }, [fetchContest, detailGate, detailScope])
 
   useEffect(() => {
     if (activeTab === 'standings') {
@@ -250,7 +270,7 @@ function ContestDetail() {
       const response = await api.post(`/contests/${slug}/register`)
       if (response.data?.ok !== true || response.data?.status !== 'REGISTERED') throw new Error('Registration not confirmed')
       setActionNotice('Successfully registered for contest!')
-      await fetchContest()
+      await fetchContest(true)
     } catch (err) {
       setActionError(registrationErrorMessage(isAxiosError(err) ? err.response?.data?.error?.code : undefined))
     } finally {
@@ -267,7 +287,7 @@ function ContestDetail() {
       const response = await api.post(`/contests/${slug}/withdraw`)
       if (response.data?.ok !== true || response.data?.status !== 'WITHDRAWN') throw new Error('Withdrawal not confirmed')
       setActionNotice('Successfully withdrawn from contest')
-      await fetchContest()
+      await fetchContest(true)
     } catch (err) {
       setActionError(registrationErrorMessage(isAxiosError(err) ? err.response?.data?.error?.code : undefined))
     } finally {
@@ -314,7 +334,7 @@ function ContestDetail() {
               setLastSubmissionVerdict(matching.verdict || matching.state)
               clearInterval(poll)
               setSubmitting(false)
-              await fetchContest()
+              await fetchContest(true)
               if (activeTab === 'standings') await fetchStandings()
             } else {
               setLastSubmissionVerdict(matching.state)
@@ -361,7 +381,7 @@ function ContestDetail() {
   if (detailError || !contest) return (
     <div className={styles.wrap}><div className={styles.state}>
       <p role="alert">{detailError || 'Contest details could not be verified.'}</p>
-      <button type="button" className={styles.textAction} onClick={()=>{setLoading(true);void fetchContest()}}>Retry contest details</button>
+      <button type="button" className={styles.textAction} disabled={detailRetryAt !== null} onClick={()=>{setLoading(true);void fetchContest()}}>Retry contest details</button>
       <Link href="/contests" className={styles.textAction}>Back to contest schedule</Link>
     </div></div>
   )

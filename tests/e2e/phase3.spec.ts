@@ -592,13 +592,14 @@ test('Phase 3 complete contest lifecycle: authoring, registration, real submissi
     }
     expect(overflow, 'Reload exceeded bounded observed response count').toBe(false)
     const detailError = await page1.getByText('Contest details could not be verified. Try again.', { exact: true }).isVisible()
+    const rateLimited = await page1.getByText('Contest details are temporarily rate limited. Try again when available.', { exact: true }).isVisible()
     const notFound = await page1.getByText('Contest not found.', { exact: true }).isVisible()
     const sealed = await page1.getByRole('heading', { name: 'Problems are Sealed', exact: true }).isVisible()
     const empty = await page1.getByText('No problems have been released for this contest.', { exact: true }).isVisible()
     const login = new URL(page1.url()).pathname === '/login'
     console.log(JSON.stringify({
       event: 'phase3.editor_reload', attempt, observed,
-      selectorReady, detailError, notFound, sealed, empty, login,
+      selectorReady, detailError, rateLimited, notFound, sealed, empty, login,
     }))
     return { observed, selectorReady }
   }

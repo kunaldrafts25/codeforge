@@ -1,10 +1,10 @@
 # Reviewed branch/path-only exact-source browser/restore qualification.
 # No secrets, artifacts/cache, publish, deploy or production endpoints.
 # Prior exact Phase 2 representative/legacy/48-table restore passed run 51168546855.
-# Phase 3 browser-only diagnostics from a fresh disposable seed.
+# Exact source normal checks and focused full Phase 3 browser from fresh seed.
 # Prior actual 100-submission/API restore and scope proof: run 51171050145.
 # The independently failed scanner gate is unchanged; passing is not release clearance.
-name: Campus real contest browser projection diagnostic
+name: Campus contest detail read qualification
 on:
   push:
     branches: ['develop/codeforge-campus']
@@ -14,7 +14,7 @@ permissions:
   contents: read
 
 concurrency:
-  group: campus-real-contest-projection-diagnostic
+  group: campus-contest-detail-read
   cancel-in-progress: false
 
 env:
@@ -31,6 +31,109 @@ env:
   SENTRY_DSN: ''
 
 jobs:
+  lint:
+    if: ${{ github.event_name == 'push' && github.repository == 'kunaldrafts25/codeforge' && github.ref == 'refs/heads/develop/codeforge-campus' }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+      - uses: pnpm/action-setup@b906affcce14559ad1aafd4ab0e942779e9f58b1 # v4
+        with:
+          version: '9.0.0'
+          run_install: false
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+        with:
+          node-version: '20'
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm --filter @codeforge/db db:generate
+      - run: pnpm lint
+
+  typecheck:
+    if: ${{ github.event_name == 'push' && github.repository == 'kunaldrafts25/codeforge' && github.ref == 'refs/heads/develop/codeforge-campus' }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+      - uses: pnpm/action-setup@b906affcce14559ad1aafd4ab0e942779e9f58b1 # v4
+        with:
+          version: '9.0.0'
+          run_install: false
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+        with:
+          node-version: '20'
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm --filter @codeforge/db db:generate
+      - run: pnpm typecheck
+
+  test:
+    if: ${{ github.event_name == 'push' && github.repository == 'kunaldrafts25/codeforge' && github.ref == 'refs/heads/develop/codeforge-campus' }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+      - uses: pnpm/action-setup@b906affcce14559ad1aafd4ab0e942779e9f58b1 # v4
+        with:
+          version: '9.0.0'
+          run_install: false
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+        with:
+          node-version: '20'
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm --filter @codeforge/db db:generate
+      - run: pnpm test
+
+  build:
+    if: ${{ github.event_name == 'push' && github.repository == 'kunaldrafts25/codeforge' && github.ref == 'refs/heads/develop/codeforge-campus' }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    needs: [lint, typecheck, test]
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+      - uses: pnpm/action-setup@b906affcce14559ad1aafd4ab0e942779e9f58b1 # v4
+        with:
+          version: '9.0.0'
+          run_install: false
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+        with:
+          node-version: '20'
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm --filter @codeforge/db db:generate
+      - run: pnpm build
+        env:
+          NEXT_PUBLIC_API_URL: http://127.0.0.1:18921/api
+      - run: pnpm exec playwright install --with-deps chromium
+      - name: Actual local practice, contest, learner hub and history browsers using synthetic API
+        shell: bash
+        run: |
+          set -euo pipefail
+          log="$(mktemp "$RUNNER_TEMP/codeforge-history.XXXXXXXX")"
+          setsid pnpm --filter @codeforge/web exec next start -H 127.0.0.1 -p 18920 >"$log" 2>&1 &
+          pid=$!
+          cleanup() {
+            kill -- "-$pid" 2>/dev/null || true
+            rm -f -- "$log"
+          }
+          trap cleanup EXIT
+          ready=0
+          for _ in {1..30}; do
+            if curl --fail --silent --max-time 2 http://127.0.0.1:18920/practice/history >/dev/null; then ready=1; break; fi
+            kill -0 "$pid" || break
+            sleep 1
+          done
+          [[ "$ready" == 1 ]] || { echo 'Local Next history route unavailable' >&2; exit 1; }
+          node apps/web/scripts/verify-practice-history-ui.mjs
+          node apps/web/scripts/verify-student-hub-ui.mjs
+          node apps/web/scripts/verify-contest-discovery-ui.mjs
+          node apps/web/scripts/verify-practice-workspace-ui.mjs
+
   phase3-real-browser:
     if: ${{ github.event_name == 'push' && github.repository == 'kunaldrafts25/codeforge' && github.ref == 'refs/heads/develop/codeforge-campus' }}
     runs-on: ubuntu-24.04

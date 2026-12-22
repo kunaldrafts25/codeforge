@@ -10,7 +10,9 @@ const scheduled={id:'20000000-0000-4000-8000-000000000001',slug:'fixture-contest
   isRated:true,capacity:20,participantCount:3,isRegistered:false}
 const learner={id:'10000000-0000-4000-8000-000000000001',email:'contest-fixture@example.invalid',username:'contest_fixture',
   displayName:'Fixture learner',avatarUrl:null,role:'USER',rating:1500,maxRating:1500,problemsSolved:0,contestsCount:0,emailVerified:true}
-let account=null,mode='error',detailMode='open',registered=false,denyRegistration=true,actions=0
+let account=null,mode='error',detailMode='open',registered=false,denyRegistration=true,actions=0,detailReads=0,held=null
+function delayRead(){let seen,release,done;return {seen:new Promise(r=>{seen=r}),release:new Promise(r=>{release=r}),done:new Promise(r=>{done=r}),markSeen:()=>seen(),unblock:()=>release(),markDone:()=>done()}}
+const gates=[]
 const browser=await chromium.launch({headless:true})
 const context=await browser.newContext({viewport:{width:1440,height:900},colorScheme:'light',reducedMotion:'reduce'})
 const page=await context.newPage()
@@ -24,8 +26,9 @@ try{
     const headers={'access-control-allow-origin':base.origin,'access-control-allow-credentials':'true',
       'access-control-allow-methods':'GET,POST,OPTIONS','access-control-allow-headers':'content-type,x-csrf-token','content-type':'application/json'}
     if(req.method()==='OPTIONS')return route.fulfill({status:204,headers})
-    let data,status=200
-    if(req.method()==='POST'){
+    let data,status=200,gate
+    if(req.method()==='POST'&&url.pathname==='/api/auth/logout'){account=null;data={ok:true}}
+    else if(req.method()==='POST'){
       assert(account?.emailVerified,'Synthetic action requires verified fixture account')
       assert(detailMode==='open','Unexpected action outside synthetic open state')
       actions++
@@ -46,7 +49,10 @@ try{
         else data=[scheduled]
         break
       case '/api/contests/fixture-contest':
-        if(detailMode==='error'){status=503;data={message:'Synthetic unavailable'}}
+        detailReads++
+        if(held&&account?.id===learner.id){gate=held;data={...scheduled,title:'Obsolete private fixture',isRegistered:true,problems:[],serverTime:'2027-01-01T09:00:00.000Z'}}
+        else if(detailMode==='throttled'){status=429;headers['retry-after']='2';headers['access-control-expose-headers']='Retry-After';data={message:'Synthetic rate limit'}}
+        else if(detailMode==='error'){status=503;data={message:'Synthetic unavailable'}}
         else if(detailMode==='not-found'){status=404;data={message:'Synthetic absent'}}
         else data={...scheduled,isRegistered:registered,problems:[],
           serverTime:detailMode==='closed'?'2027-01-01T09:50:00.000Z':'2027-01-01T09:00:00.000Z',
@@ -55,7 +61,8 @@ try{
         break
       default:status=404;data={message:'No fixture for route'}
     }
-    return route.fulfill({status,headers,body:JSON.stringify(data)})
+    if(gate){gate.markSeen();await gate.release}
+    try{return await route.fulfill({status,headers,body:JSON.stringify(data)})}catch(error){if(!gate)throw error}finally{gate?.markDone()}
   })
   const visit=async path=>{const r=await page.goto(new URL(path,base).href,{waitUntil:'domcontentloaded',timeout:30000});assert(r?.ok())}
   async function layout(){
@@ -144,6 +151,30 @@ try{
   detailMode='not-found'
   await page.getByRole('button',{name:'Retry contest details'}).click()
   await expect(page.getByRole('alert').filter({hasText:'Contest not found.'})).toBeVisible()
+  detailMode='throttled'
+  await page.getByRole('button',{name:'Retry contest details'}).click()
+  await expect(page.getByRole('alert').filter({hasText:'temporarily rate limited'})).toBeVisible()
+  const retry=page.getByRole('button',{name:'Retry contest details'})
+  await expect(retry).toBeDisabled()
+  detailMode='open'
+  await expect(retry).toBeEnabled()
+  await retry.click()
+  await expect(register).toBeVisible()
+  const refresh=page.getByRole('button',{name:'Refresh details',exact:true}).first()
+  held=delayRead();gates.push(held)
+  const before=detailReads
+  await refresh.click()
+  await held.seen
+  await refresh.click()
+  await refresh.click()
+  await page.evaluate(()=>new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve))))
+  assert.equal(detailReads,before+1,'Concurrent same-owner detail refresh must coalesce')
+  await page.getByRole('button',{name:'Sign out',exact:true}).click()
+  await expect(page.getByRole('link',{name:'Sign in to register'})).toBeVisible()
+  held.unblock()
+  await held.done
+  await expect(page.getByText('Obsolete private fixture',{exact:true})).toHaveCount(0)
+  await expect(page.getByRole('heading',{name:scheduled.title,exact:true})).toBeVisible()
   assert.deepEqual(errors,[])
-  console.log('PASS: actual local global contest directory, explicit UTC schedule, unavailable/empty/malformed, server-confirmed synthetic registration/withdrawal, eligibility, guest/verified/capacity/closed/cancelled, mobile, keyboard and reduced motion.')
-}finally{await context.close();await browser.close()}
+  console.log('PASS: actual local global contest directory, explicit UTC schedule, unavailable/empty/malformed, server-confirmed synthetic registration/withdrawal, eligibility, guest/verified/capacity/closed/cancelled, mobile, keyboard, reduced motion, bounded rate-limit retry, duplicate/coalesced reads and obsolete owner rejection.')
+}finally{for(const gate of gates)gate.unblock();await context.close();await browser.close()}
