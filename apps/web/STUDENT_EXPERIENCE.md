@@ -43,3 +43,16 @@ availability, grading/ranking correctness or operational readiness.
   secrets or hosted resources were used. Full frontend dependency installation,
   typecheck/build and browser screenshots are separate verification gates; only
   claim them if the locked local toolchain completes and tests run.
+
+### Additional local checks and explicit blocker
+
+- All 10 edited TS/TSX files, including the shared leaderboard response validation
+  and empty-page distinction, passed TypeScript 5.9.3 transpile syntax diagnostics.
+  This is not full TypeScript semantic checking or a Next build.
+- Selected static text contrast calculations: light copy 5.85:1, light CTA
+  7.2:1, dark copy 9.83:1, dark CTA 11.66:1, console descriptions
+  6.41:1 (light theme) and 6.72:1 (dark theme). Not a complete accessibility audit.
+- Full frozen pnpm9 installation was interrupted by cloud executor disconnection
+  before all dependencies finished. Full frontend build, genuine route browser
+  rendering and screenshots remain unverified; no static mock screenshot is
+  substituted for an actual app route.

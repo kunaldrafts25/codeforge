@@ -2,6 +2,7 @@
 
 import { useState, useEffect, useCallback, useRef } from 'react'
 import { isAxiosError } from 'axios'
+import { GlobalLeaderboardResponse } from '@codeforge/shared'
 import { api } from '@/lib/api'
 import { getRatingColor, getRatingTitle, cn } from '@/lib/utils'
 import { logger } from '@/lib/logger'
@@ -50,8 +51,9 @@ export default function LeaderboardPage() {
       const res = await api.get('/leaderboard', {
         params: { page, limit: 50, revision: page > 1 ? revisionRef.current : undefined },
       })
-      revisionRef.current = res.data.revision
-      setData(res.data)
+      const verified = GlobalLeaderboardResponse.parse(res.data)
+      revisionRef.current = verified.revision
+      setData(verified)
       setLoaded(true)
     } catch (err) {
       if (isAxiosError(err) && err.response?.status === 409 && page > 1) {
@@ -128,7 +130,10 @@ export default function LeaderboardPage() {
               ) : data.users.length === 0 ? (
                 <tr>
                   <td colSpan={6} className="px-6 py-16 text-center text-muted-foreground">
-                    No rated competitors on the global leaderboard yet.
+                    {data.total === 0 ? 'No rated competitors on the global leaderboard yet.' : 'This ranking page contains no competitors. Return to the first page.'}
+                    {data.total > 0 && page > 1 ? (
+                      <button type="button" onClick={() => setPage(1)} className="block mx-auto mt-3 underline font-medium">Return to page one</button>
+                    ) : null}
                   </td>
                 </tr>
               ) : (
