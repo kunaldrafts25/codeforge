@@ -105,3 +105,70 @@ Local command: `node --test apps/api/src/practice/daily-bank/daily-bank.test.mjs
 The local review ran native Node tests from read-only in-memory exact source
 with local import relocated to a data URL, using synthetic store mocks only.
 No database connection, paid resources, deployment or hosted CI.
+
+
+## Integrated-schema private inspection gate
+
+`daily-inspection.mjs` is an internal source-only inspection module, not
+imported by the API, worker, scheduler or public frontend. It opens a short
+Serializable PostgreSQL transaction with `SET TRANSACTION READ ONLY` before
+other queries, uses database statement time for the UTC day, and reads
+fresh server-held operator/reviewer records (verified, unbanned, global
+role). Never pass request-provided identity, time, history, policy or
+dependencies. Authentication of the operator remains the trusted enclosing
+server's responsibility. No public caller is implemented.
+
+The gate requires both a reviewed package/reference validator and an
+**independent runtime binding verifier** supplied by trusted server code.
+`daily-inspection-adapter.ts` merely exports the existing shared package
+hash/parser/reference-job validation implementation; it cannot attest
+runtime isolation. No runtime verifier is wired in this development branch.
+A self-consistent runtime database hash alone is insufficient. A future
+verifier must independently authenticate the actual qualification
+certificate, binding to the runtime and policy/evidence hashes, expiry and
+revocation. The gate rechecks exact binding fields and expires at the
+earlier runtime/binding bound. It remains unavailable without that verifier.
+The synthetic test callback is not production authority and is not loaded by
+any serving module.
+
+The read gate reserves all legacy and new history, including withdrawn
+assignments; legacy canonical duplicates are reserved once, duplicate day or
+new cross-history conflicts fail unavailable. Oversized reads fail closed
+rather than truncate. A current reservation or tombstone cannot be replaced.
+The existing deterministic selector is then followed by exact version,
+current global scope, publication audit, independent reviewer and actual
+durable accepted reference-job verification with the reviewed adapter.
+Only private allowlisted candidate metadata returns. Internal private package
+and worker evidence are read solely for hash and schema verification, never
+executed/logged/returned. Re-check statement clock and binding expiry after
+inspection.
+
+Even a successful result explicitly says `READY_FOR_OPERATOR_REVIEW`,
+`canSchedule: false`, `publicExposure: false`. It is not a candidate
+publication, proof of judge isolation, write authorization or a scheduling
+receipt. A later, separately approved scheduler must perform new checks
+inside its own serializable writer transaction; it may not rely on this
+result. No writes, network or actual judging occur.
+
+Tests use synthetic in-memory store delegates with the real package and
+reference validation adapter; no database or isolation service. Run from
+`apps/api` with installed locked deps:
+
+    pnpm exec tsx --test src/practice/daily-bank/daily-inspection.test.mjs
+
+The existing pure planner still runs with native Node. This inspection source
+is not yet integrated into production build output; integration will need a
+reviewed module build/entry point, explicit independent authority receiver and
+real PostgreSQL read-only transaction test before any scheduler work.
+
+
+Source-bound local receipt: the seven grouped tests passed using exact
+proposed planner/gate/test/adapter source loaded via in-memory URLs, with
+the repository's installed TypeScript and tsx tooling and the exact
+blob-verified shared PracticePackage schema. The existing canonical hash and
+contest reference validation sources were fetched at the immutable base;
+only their imports were relocated. The unused Prisma instance and error
+constructor were replaced by local inert stand-ins, so no Prisma client,
+database, external service or judge was initialized. This is not equivalent
+to a full build or the normal checkout-based command above. Actual local
+Prisma query execution and runtime certification remain unverified.
