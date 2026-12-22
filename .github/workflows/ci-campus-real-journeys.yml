@@ -1,9 +1,10 @@
 # Reviewed branch/path-only exact-source browser/restore qualification.
 # No secrets, artifacts/cache, publish, deploy or production endpoints.
 # Prior exact Phase 2 representative/legacy/48-table restore passed run 51168546855.
-# Phase 3-only status diagnostics; existing capacity evidence is separate.
+# Phase 3 browser-only diagnostics from a fresh disposable seed.
+# Prior actual 100-submission/API restore and scope proof: run 51171050145.
 # The independently failed scanner gate is unchanged; passing is not release clearance.
-name: Campus real contest journey reload diagnostic
+name: Campus real contest browser projection diagnostic
 on:
   push:
     branches: ['develop/codeforge-campus']
@@ -13,7 +14,7 @@ permissions:
   contents: read
 
 concurrency:
-  group: campus-real-contest-reload-diagnostic
+  group: campus-real-contest-projection-diagnostic
   cancel-in-progress: false
 
 env:
@@ -30,10 +31,10 @@ env:
   SENTRY_DSN: ''
 
 jobs:
-  phase3-api-browser-restore:
+  phase3-real-browser:
     if: ${{ github.event_name == 'push' && github.repository == 'kunaldrafts25/codeforge' && github.ref == 'refs/heads/develop/codeforge-campus' }}
     runs-on: ubuntu-24.04
-    timeout-minutes: 90
+    timeout-minutes: 45
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
@@ -47,7 +48,7 @@ jobs:
           node-version: '20'
       - run: pnpm install --frozen-lockfile
       - run: pnpm exec playwright install --with-deps chromium
-      - name: Actual disposable DB scope, contest API, 100 fixed submissions, recovery, browser and restore
+      - name: Full real contest browser lifecycle from fresh disposable database
         shell: bash
         run: |
           set -euo pipefail
@@ -70,7 +71,6 @@ jobs:
           # The checked-in setup uses an isolated disposable privileged control
           # plane only, not a host Docker bind or privileged candidate.
           source scripts/setup-judge.sh
-          # No fixture reduction or skip flag. The checked-in driver creates
-          # its own random loopback database and local synthetic credentials.
-          bash scripts/verify-phase3-judge.sh
+          # Browser-specific proof, not a substitute for the prior API/restore gate.
+          CODEFORGE_PHASE3_BROWSER_FIXTURE=1 bash scripts/verify-phase3-browser.sh
 

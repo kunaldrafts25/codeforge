@@ -4,6 +4,7 @@ import { randomBytes } from 'node:crypto'
 import { prisma } from '../../packages/db/src/index'
 import { hashPassword } from '../../apps/api/src/auth/password'
 import { PracticePackage } from '../../packages/shared/src/schemas/practice'
+import { parseContestSummary, isUtcInstant } from '../../apps/web/src/lib/contest-discovery'
 
 test('Phase 3 complete contest lifecycle: authoring, registration, real submissions, ICPC standings, freeze, finalization, ratings, disputes and replay', async ({
   browser,
@@ -535,21 +536,61 @@ test('Phase 3 complete contest lifecycle: authoring, registration, real submissi
       ['session', '/api/auth/me'],
       ['detail', `/api/contests/${contestSlug}`],
     ] as const
-    const pending = expected.map(async ([route, path]) => {
-      const response = await page1.waitForResponse(response => {
-        const url = new URL(response.url())
-        return url.origin === 'http://localhost:5000' && url.pathname === path &&
-          response.request().method() === 'GET'
-      }, { timeout: 15000 }).catch(() => null)
-      const status = response?.status() ?? null
-      const header = status === 429 ? response?.headers()['retry-after'] ?? '' : ''
+    type Diagnostic = {
+      route: typeof expected[number][0]
+      status: number | null
+      retrySeconds: number | null
+      projection: { summary: boolean; slug: boolean; serverTime: boolean; problems: boolean } | null
+    }
+    const observed: Diagnostic[] = []
+    const projections: Promise<void>[] = []
+    let overflow = false
+    function match(response: Response) {
+      const url = new URL(response.url())
+      return url.origin === 'http://localhost:5000' && response.request().method() === 'GET'
+        ? expected.find(([, path]) => path === url.pathname) : undefined
+    }
+    const capture = (response: Response) => {
+      const endpoint = match(response)
+      if (!endpoint) return
+      if (observed.length >= 24) { overflow = true; return }
+      const status = response.status()
+      const header = status === 429 ? response.headers()['retry-after'] ?? '' : ''
       const retrySeconds = /^(?:[1-9]|[1-5][0-9]|60)$/.test(header) ? Number(header) : null
-      return { route, status, retrySeconds }
-    })
-    await page1.reload()
-    const observed = await Promise.all(pending)
-    const selectorReady = await expect(page1.locator('select').first())
-      .toHaveValue('cpp').then(() => true, () => false)
+      const row: Diagnostic = { route: endpoint[0], status, retrySeconds, projection: null }
+      observed.push(row)
+      if (endpoint[0] === 'detail' && status === 200) {
+        projections.push((async () => {
+          try {
+            const data: unknown = await response.json()
+            if (data === null || typeof data !== 'object' || Array.isArray(data)) return
+            const value = data as Record<string, unknown>
+            let summary = false
+            try { parseContestSummary(value); summary = true } catch { /* boolean only */ }
+            row.projection = { summary, slug: value.slug === contestSlug,
+              serverTime: isUtcInstant(value.serverTime), problems: Array.isArray(value.problems) }
+          } catch { /* unreadable response remains null; never print payload or exception */ }
+        })())
+      }
+    }
+    page1.on('response', capture)
+    let selectorReady = false
+    try {
+      const pending = expected.map(([, path]) => page1.waitForResponse(response =>
+        match(response)?.[1] === path, { timeout: 15000 }).catch(() => null))
+      await page1.reload()
+      await Promise.all(pending)
+      selectorReady = await expect(page1.locator('select').first())
+        .toHaveValue('cpp').then(() => true, () => false)
+    } finally {
+      page1.off('response', capture)
+    }
+    await Promise.all(projections)
+    for (const [route] of expected) {
+      if (!observed.some(row => row.route === route))
+        observed.push({ route, status: null, retrySeconds: null, projection: null })
+    }
+    expect(overflow, 'Reload exceeded bounded observed response count').toBe(false)
     const detailError = await page1.getByText('Contest details could not be verified. Try again.', { exact: true }).isVisible()
     const notFound = await page1.getByText('Contest not found.', { exact: true }).isVisible()
     const sealed = await page1.getByRole('heading', { name: 'Problems are Sealed', exact: true }).isVisible()
