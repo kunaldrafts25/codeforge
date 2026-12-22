@@ -1,236 +1,88 @@
 'use client'
 
-import { useState, useEffect, useCallback } from 'react'
+import {useEffect,useRef,useState} from 'react'
 import Link from 'next/link'
-import { api } from '@/lib/api'
-import { logger } from '@/lib/logger'
-import { getDifficultyBandColor, cn } from '@/lib/utils'
-import { Search } from 'lucide-react'
+import {ArrowRight,BookOpen,ChevronLeft,ChevronRight,Code2,Search} from 'lucide-react'
+import {api} from '@/lib/api'
+import {useJudgeCapability} from '@/lib/useStudyResource'
+import {createDetailReadGate} from '@/lib/contest-detail-read'
+import {catalogueParams,emptyFilters,parseCatalogue,recordedAcceptance,type CatalogueFilters,type CataloguePage} from '@/lib/practice-catalogue'
+import styles from './catalogue.module.css'
 
-interface Problem {
-  id: string
-  slug: string
-  title: string
-  difficultyBand: string
-  rating: number
-  tags: string[]
-  totalAccepted: number
-  totalSubmissions: number
-  acceptanceRate: number
-}
+type State={scope:string;kind:'loading'|'error'}|{scope:string;kind:'ready';data:CataloguePage}
+const difficulties=['all','easy','medium','hard','expert'] as const
 
-interface FetchParams {
-  page: number
-  limit: number
-  difficulty?: string
-  search?: string
-  tag?: string
-}
+export default function ProblemsPage(){
+  const [draft,setDraft]=useState<CatalogueFilters>(emptyFilters)
+  const [filters,setFilters]=useState<CatalogueFilters>(emptyFilters)
+  const [page,setPage]=useState(1)
+  const [retry,setRetry]=useState(0)
+  const scope=JSON.stringify([filters,page,retry])
+  const gate=useRef(createDetailReadGate()).current
+  const [state,setState]=useState<State>({scope,kind:'loading'})
+  const visible=state.scope===scope?state:{scope,kind:'loading'} as const
+  const {resource:capability,retry:retryCapability}=useJudgeCapability()
+  useEffect(()=>{
+    const release=gate.mount(scope)
+    setState({scope,kind:'loading'})
+    void gate.read(scope,false,async read=>{
+      try{
+        const response=await api.get('/problems',{params:catalogueParams(filters,page),signal:read.signal,timeout:8000})
+        if(read.current())setState({scope,kind:'ready',data:parseCatalogue(response.data,page)})
+      }catch{
+        if(read.current())setState({scope,kind:'error'})
+      }
+    })
+    return release
+  },[filters,page,scope,gate])
 
-const difficulties = ['All', 'Easy', 'Medium', 'Hard', 'Expert']
-
-export default function ProblemsPage() {
-  const [problems, setProblems] = useState<Problem[]>([])
-  const [loading, setLoading] = useState(true)
-  const [search, setSearch] = useState('')
-  const [searchQuery, setSearchQuery] = useState('')
-  const [tag, setTag] = useState('')
-  const [error, setError] = useState('')
-  const [difficulty, setDifficulty] = useState('All')
-  const [page, setPage] = useState(1)
-  const [totalPages, setTotalPages] = useState(1)
-  const [availability, setAvailability] = useState('Checking judge availability…')
-  useEffect(() => {
-    void api
-      .get('/practice/capabilities')
-      .then(r => setAvailability(r.data.reason))
-      .catch(() => setAvailability('Judge availability could not be checked.'))
-  }, [])
-
-  const fetchProblems = useCallback(async () => {
-    try {
-      setLoading(true)
-      const params: FetchParams = { page, limit: 20 }
-      if (difficulty !== 'All') params.difficulty = difficulty.toLowerCase()
-      if (searchQuery.trim()) params.search = searchQuery.trim()
-      if (tag.trim()) params.tag = tag.trim()
-
-      const res = await api.get('/problems', { params })
-      setProblems(res.data.problems)
-      setTotalPages(res.data.totalPages)
-      setError('')
-    } catch (err) {
-      logger.error('Failed to fetch problems:', err)
-      setError('The problem catalog could not be loaded. Try changing the filter or reload.')
-    } finally {
-      setLoading(false)
-    }
-  }, [page, difficulty, searchQuery, tag])
-
-  useEffect(() => {
-    const timer = setTimeout(() => {
-      setSearchQuery(search)
-      setPage(1)
-    }, 300)
-    return () => clearTimeout(timer)
-  }, [search])
-
-  useEffect(() => {
-    void fetchProblems()
-  }, [fetchProblems])
-
-  const filteredProblems = problems
-
-  const labelFor = (band: string): string =>
-    band.length > 0 ? band[0]!.toUpperCase() + band.slice(1) : band
-
-  return (
-    <div className="max-w-6xl mx-auto px-4 py-8">
-      <p role="status" className="mb-5 rounded border border-amber-500 p-3">
-        {availability}
-      </p>
-      {error && <p role="alert">{error}</p>}
-      <Link className="underline" href="/practice/history">
-        Your practice history
-      </Link>
-      <div className="flex flex-col md:flex-row md:items-center md:justify-between gap-4 mb-8">
-        <h1 className="text-3xl font-bold">Problems</h1>
-
-        <div className="flex flex-wrap gap-4">
-          <div className="relative">
-            <Search className="absolute left-3 top-1/2 -translate-y-1/2 w-4 h-4 text-muted-foreground" />
-            <input
-              type="text"
-              placeholder="Search problems..."
-              aria-label="Search problems"
-              maxLength={128}
-              value={search}
-              onChange={e => setSearch(e.target.value)}
-              className="pl-10 pr-4 py-2 rounded-lg border border-input bg-background focus:outline-none focus:ring-2 focus:ring-ring w-64"
-            />
-          </div>
-
-          <select
-            aria-label="Difficulty"
-            value={difficulty}
-            onChange={e => {
-              setDifficulty(e.target.value)
-              setPage(1)
-            }}
-            className="px-4 py-2 rounded-lg border border-input bg-background focus:outline-none focus:ring-2 focus:ring-ring"
-          >
-            {difficulties.map(d => (
-              <option key={d} value={d}>
-                {d}
-              </option>
-            ))}
-          </select>
-          <input
-            aria-label="Filter by tag"
-            placeholder="Tag"
-            maxLength={64}
-            className="border rounded p-2 bg-background"
-            value={tag}
-            onChange={e => {
-              setTag(e.target.value)
-              setPage(1)
-            }}
-          />
-        </div>
+  const applied=filters.search||filters.tag||filters.difficulty!=='all'
+  const changeFilters=(next:CatalogueFilters)=>{
+    setFilters({search:next.search.trim(),tag:next.tag.trim(),difficulty:next.difficulty})
+    setPage(1)
+    setRetry(n=>n+1)
+  }
+  return <div className={styles.shell}><div className={styles.wrap}>
+    <header className={styles.hero}>
+      <div><span className={styles.kicker}><Code2 size={16} aria-hidden="true"/> Coding practice</span><h1>Problems</h1>
+        <p>Pick a published problem for your next study session. Work through the statement, check examples, then submit when judging is available.</p>
       </div>
-
-      <div className="bg-card border border-border rounded-xl overflow-hidden">
-        <table className="w-full">
-          <thead className="bg-muted/50">
-            <tr>
-              <th className="text-left px-6 py-4 text-sm font-medium text-muted-foreground">
-                Title
-              </th>
-              <th className="text-left px-6 py-4 text-sm font-medium text-muted-foreground hidden md:table-cell">
-                Difficulty
-              </th>
-              <th className="text-left px-6 py-4 text-sm font-medium text-muted-foreground hidden lg:table-cell">
-                Tags
-              </th>
-              <th className="text-right px-6 py-4 text-sm font-medium text-muted-foreground">
-                Acceptance
-              </th>
-            </tr>
-          </thead>
-          <tbody className="divide-y divide-border">
-            {loading ? (
-              <tr>
-                <td colSpan={4} className="px-6 py-8 text-center text-muted-foreground">
-                  Loading...
-                </td>
-              </tr>
-            ) : filteredProblems.length === 0 ? (
-              <tr>
-                <td colSpan={4} className="px-6 py-8 text-center text-muted-foreground">
-                  No problems found
-                </td>
-              </tr>
-            ) : (
-              filteredProblems.map(problem => (
-                <tr key={problem.id} className="hover:bg-muted/30 transition-colors">
-                  <td className="px-6 py-4">
-                    <Link
-                      href={`/problems/${problem.slug}`}
-                      className="font-medium hover:text-primary transition-colors"
-                    >
-                      {problem.title}
-                    </Link>
-                  </td>
-                  <td className="px-6 py-4 hidden md:table-cell">
-                    <span
-                      className={cn(
-                        'text-sm font-medium',
-                        getDifficultyBandColor(problem.difficultyBand)
-                      )}
-                    >
-                      {labelFor(problem.difficultyBand)}
-                    </span>
-                  </td>
-                  <td className="px-6 py-4 hidden lg:table-cell">
-                    <div className="flex gap-2 flex-wrap">
-                      {problem.tags.slice(0, 3).map(tag => (
-                        <span
-                          key={tag}
-                          className="px-2 py-0.5 text-xs rounded-full bg-muted text-muted-foreground"
-                        >
-                          {tag}
-                        </span>
-                      ))}
-                    </div>
-                  </td>
-                  <td className="px-6 py-4 text-right text-sm text-muted-foreground">
-                    {problem.totalSubmissions > 0
-                      ? `${Math.round((problem.totalAccepted / problem.totalSubmissions) * 100)}%`
-                      : '-'}
-                  </td>
-                </tr>
-              ))
-            )}
-          </tbody>
-        </table>
-      </div>
-
-      {totalPages > 1 && (
-        <div className="flex justify-center gap-2 mt-6">
-          {Array.from({ length: totalPages }, (_, i) => (
-            <button
-              key={i}
-              onClick={() => setPage(i + 1)}
-              className={cn(
-                'px-3 py-1 rounded-lg text-sm',
-                page === i + 1 ? 'bg-primary text-primary-foreground' : 'bg-muted hover:bg-muted/80'
-              )}
-            >
-              {i + 1}
-            </button>
-          ))}
-        </div>
-      )}
-    </div>
-  )
+      <Link className={styles.history} href="/practice/history">Your practice history <ArrowRight size={17} aria-hidden="true"/></Link>
+    </header>
+    <section className={styles.capability} aria-label="Execution availability">
+      <span className={styles.capIcon}><BookOpen size={19} aria-hidden="true"/></span>
+      <div><strong>{capability.state==='loading'?'Checking judge availability…':capability.state==='error'?'Judge availability could not be checked.':capability.data.enabled?'Judge available':'Judge currently unavailable'}</strong>
+        <p>{capability.state==='ready'?(capability.data.reason||'The server checks each execution request.'): 'Published problem statements remain browsable independently.'}</p></div>
+      {capability.state==='error'&&<button type="button" className={styles.secondary} onClick={retryCapability}>Retry availability</button>}
+    </section>
+    <section aria-labelledby="catalogue-heading" className={styles.catalogue}>
+      <div className={styles.sectionHead}><div><span className="cf-eyebrow">Choose your own practice</span><h2 id="catalogue-heading">Published problem catalogue</h2></div><p>Acceptance reflects recorded submissions, not your personal progress.</p></div>
+      <form className={styles.filters} onSubmit={e=>{e.preventDefault();changeFilters(draft)}}>
+        <label>Search problems<div className={styles.search}><Search size={16} aria-hidden="true"/><input aria-label="Search problems" maxLength={128} value={draft.search} placeholder="Problem title" onChange={e=>setDraft({...draft,search:e.target.value})}/></div></label>
+        <label>Difficulty<select aria-label="Difficulty" value={draft.difficulty} onChange={e=>setDraft({...draft,difficulty:e.target.value as CatalogueFilters['difficulty']})}>
+          {difficulties.map(d=><option key={d} value={d}>{d.charAt(0).toUpperCase()+d.slice(1)}</option>)}</select></label>
+        <label>Filter by tag<input aria-label="Filter by tag" maxLength={64} placeholder="e.g. arrays" value={draft.tag} onChange={e=>setDraft({...draft,tag:e.target.value})}/></label>
+        <button type="submit" className={styles.primary}>Apply filters</button>
+      </form>
+      {applied&&<div className={styles.applied}><span>Applied: {[filters.search&&'Title: '+filters.search,filters.difficulty!=='all'&&'Difficulty: '+filters.difficulty,filters.tag&&'Tag: '+filters.tag].filter(Boolean).join(' · ')}</span>
+        <button type="button" className={styles.secondary} onClick={()=>{setDraft(emptyFilters);changeFilters(emptyFilters)}}>Clear filters</button></div>}
+      {visible.kind==='loading'?<p role="status" className={styles.state}>Loading published problems…</p>:
+        visible.kind==='error'?<div className={styles.state}><p role="alert">The problem catalogue could not be verified. No results are shown.</p><button type="button" className={styles.primary} onClick={()=>setRetry(n=>n+1)}>Retry catalogue</button></div>:
+        <>
+          <p role="status" className={styles.count}>{visible.data.total} published {visible.data.total===1?'problem':'problems'} matching your filters</p>
+          {visible.data.problems.length===0?<div className={styles.state}><strong>{visible.data.total===0?'No matching published problems.':'This page is no longer available.'}</strong><p>{visible.data.total===0?'Try a different title, difficulty or tag.':'Return to the first page to refresh the catalogue.'}</p>{visible.data.total>0&&<button type="button" className={styles.secondary} onClick={()=>setPage(1)}>Return to page one</button>}</div>:
+            <ul className={styles.list}>{visible.data.problems.map(problem=><li key={problem.id}><Link className={styles.row} href={`/problems/${problem.slug}`}>
+              <div><h3>{problem.title}</h3><div className={styles.tags}><span className={styles.band}>{problem.difficultyBand}</span>{problem.tags.slice(0,3).map((tag,index)=><span key={index}>{tag}</span>)}</div></div>
+              <div className={styles.acceptance}><strong>{recordedAcceptance(problem)}</strong><span>{problem.totalSubmissions} recorded {problem.totalSubmissions===1?'submission':'submissions'}</span></div>
+              <ChevronRight size={18} aria-hidden="true"/>
+            </Link></li>)}</ul>}
+          {visible.data.totalPages>1&&<nav aria-label="Problem catalogue pages" className={styles.pagination}>
+            <button type="button" className={styles.secondary} disabled={page<=1} onClick={()=>setPage(p=>Math.max(1,p-1))}><ChevronLeft size={16} aria-hidden="true"/>Previous</button>
+            <span>Page {visible.data.page} of {visible.data.totalPages}</span>
+            <button type="button" className={styles.secondary} disabled={page>=visible.data.totalPages} onClick={()=>setPage(p=>p+1)}>Next<ChevronRight size={16} aria-hidden="true"/></button>
+          </nav>}
+        </>}
+      <p className={styles.note}>Use your private practice history to review your recorded runs and submissions. Daily challenges and tracked streaks are not yet available.</p>
+    </section>
+  </div></div>
 }
