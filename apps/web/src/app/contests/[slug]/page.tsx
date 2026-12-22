@@ -4,6 +4,9 @@ import { useState, useEffect, useCallback, useRef } from 'react'
 import { useParams } from 'next/navigation'
 import Link from 'next/link'
 import { api } from '@/lib/api'
+import { isAxiosError } from 'axios'
+import { beginStandings, boundedRetrySeconds, emptyStandings, finishStandings,
+  parseStandings, problemCell, visibleStandings } from '@/lib/contest-standings'
 import { cn } from '@/lib/utils'
 import { logger } from '@/lib/logger'
 import { useAuth } from '@/lib/auth'
@@ -57,39 +60,6 @@ interface Contest {
   problems: ContestProblem[]
 }
 
-interface LeaderboardEntry {
-  rank: number
-  userId: string
-  username: string
-  displayName: string | null
-  score: number
-  penalty: number
-  problems: Record<
-    string,
-    {
-      solved: boolean
-      attempts: number
-      solveTimeMinutes: number | null
-      penaltyMinutes: number
-      isPendingFrozen?: boolean
-    }
-  >
-}
-
-interface LeaderboardData {
-  contest: {
-    id: string
-    slug: string
-    title: string
-    problemLabels: string[]
-  }
-  isFrozen: boolean
-  frozenAt: string | null
-  asOfTime: string
-  entries: LeaderboardEntry[]
-  total: number
-}
-
 export default function ContestDetailPage() {
   const { slug } = useParams()
   const { user, loading: authLoading } = useAuth()
@@ -97,7 +67,13 @@ export default function ContestDetailPage() {
   const loadedIdentity = useRef('')
   const pendingAdmission = useRef<{ content: string; key: string } | null>(null)
   const [contest, setContest] = useState<Contest | null>(null)
-  const [leaderboardData, setLeaderboardData] = useState<LeaderboardData | null>(null)
+  const standingsScope = typeof slug === 'string' ? slug + ':' + (authLoading ? 'loading' : user?.id ?? 'guest') : ''
+  const [standings, setStandings] = useState(() => emptyStandings(''))
+  const standingsSerial = useRef(0)
+  const standingsInFlight = useRef<{ scope: string; requestId: number } | null>(null)
+  const standingsCooldown = useRef<{ scope: string; until: number } | null>(null)
+  const board = visibleStandings(standings, standingsScope)
+  const leaderboardData = board.data
   const [loading, setLoading] = useState(true)
   const [activeTab, setActiveTab] = useState<'problems' | 'standings' | 'disputes'>('problems')
   const [selectedProblem, setSelectedProblem] = useState<ContestProblem | null>(null)
@@ -187,13 +163,59 @@ export default function ContestDetailPage() {
   }, [slug, authLoading, user?.id, openProblem])
 
   const fetchStandings = useCallback(async () => {
+    if (authLoading || typeof slug !== 'string' || !standingsScope) return
+    if (standingsInFlight.current?.scope === standingsScope) return
+    if (standingsCooldown.current?.scope === standingsScope &&
+        standingsCooldown.current.until > Date.now()) return
+    const requestId = ++standingsSerial.current
+    standingsInFlight.current = { scope: standingsScope, requestId }
+    setStandings(previous => beginStandings(previous, standingsScope, requestId))
     try {
       const res = await api.get(`/contests/${slug}/leaderboard`)
-      setLeaderboardData(res.data)
+      const parsed = parseStandings(res.data, slug)
+      if (!parsed) {
+        setStandings(previous => finishStandings(previous, standingsScope, requestId, {
+          kind: 'error', message: 'Standings response could not be verified. Try again.',
+          retainPrevious: false, retryAt: null,
+        }))
+        return
+      }
+      setStandings(previous => finishStandings(previous, standingsScope, requestId, {
+        kind: 'ready', data: parsed,
+      }))
     } catch (err) {
-      logger.error('Failed to fetch standings:', err)
+      const statusCode = isAxiosError(err) ? err.response?.status : undefined
+      const seconds = statusCode === 429 && isAxiosError(err)
+        ? boundedRetrySeconds(err.response?.headers['retry-after']) : null
+      const retryAt = seconds === null ? null : Date.now() + seconds * 1000
+      // A late response from another contest or session must not replace the
+      // current board or start a cooldown for its new identity.
+      if (retryAt !== null && standingsInFlight.current?.requestId === requestId)
+        standingsCooldown.current = { scope: standingsScope, until: retryAt }
+      setStandings(previous => finishStandings(previous, standingsScope, requestId, {
+        kind: 'error',
+        message: statusCode === 429
+          ? 'Standings requests are temporarily limited. Try again when available.'
+          : 'Standings are unavailable. Try again.',
+        retainPrevious: statusCode === undefined || statusCode === 429 || statusCode >= 500,
+        retryAt,
+      }))
+    } finally {
+      if (standingsInFlight.current?.requestId === requestId) standingsInFlight.current = null
     }
-  }, [slug])
+  }, [slug, authLoading, standingsScope])
+
+  useEffect(() => {
+    if (board.retryAt === null) return
+    const retryAt = board.retryAt
+    const timer = setTimeout(() => {
+      setStandings(previous =>
+        previous.scope === standingsScope && previous.retryAt === retryAt
+          ? { ...previous, retryAt: null } : previous
+      )
+    }, Math.max(0, retryAt - Date.now()))
+    return () => clearTimeout(timer)
+  }, [board.retryAt, standingsScope])
 
   useEffect(() => {
     void fetchContest()
@@ -755,11 +777,19 @@ export default function ContestDetailPage() {
       {/* Standings Tab */}
       {activeTab === 'standings' && (
         <div className="space-y-4">
+          {board.status === 'error' && leaderboardData && (
+            <div role="alert" className="rounded-lg border border-amber-500/40 bg-amber-500/10 p-3 text-sm text-foreground">
+              {board.error} Showing the last successful snapshot, not current standings.
+            </div>
+          )}
+          {board.status === 'loading' && leaderboardData && (
+            <p role="status" className="text-sm text-muted-foreground">Refreshing standings; showing the last successful snapshot.</p>
+          )}
           {leaderboardData?.isFrozen && (
             <div className="p-4 rounded-xl bg-amber-500/15 border border-amber-500 text-amber-700 dark:text-amber-400 text-sm font-medium flex items-center gap-2">
               <ShieldCheck className="w-5 h-5 flex-shrink-0" />
               <span>
-                Scoreboard is frozen as of{' '}
+                {board.status === 'error' || board.status === 'loading' ? 'Last successful scoreboard was frozen as of' : 'Scoreboard is frozen as of'}{' '}
                 {leaderboardData.frozenAt
                   ? new Date(leaderboardData.frozenAt).toLocaleTimeString()
                   : 'freeze time'}
@@ -775,11 +805,13 @@ export default function ContestDetailPage() {
                 As of:{' '}
                 {leaderboardData?.asOfTime
                   ? new Date(leaderboardData.asOfTime).toLocaleTimeString()
-                  : 'now'}
+                  : 'No successful snapshot'}
               </span>
               <button
+                type="button"
                 onClick={() => void fetchStandings()}
-                className="flex items-center gap-1 hover:text-foreground text-xs"
+                disabled={board.status === 'loading' || board.retryAt !== null}
+                className="flex items-center gap-1 hover:text-foreground text-xs disabled:opacity-50"
               >
                 <RotateCcw className="w-3.5 h-3.5" /> Refresh Standings
               </button>
@@ -801,13 +833,18 @@ export default function ContestDetailPage() {
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-border font-sans">
-                  {!leaderboardData || leaderboardData.entries.length === 0 ? (
+                  {!leaderboardData ? (
                     <tr>
-                      <td
-                        colSpan={4 + contest.problems.length}
-                        className="px-4 py-12 text-center text-muted-foreground"
-                      >
-                        No submissions recorded on the scoreboard yet.
+                      <td colSpan={4 + contest.problems.length} className="px-4 py-12 text-center text-muted-foreground">
+                        {board.status === 'error'
+                          ? <span role="alert">{board.error}</span>
+                          : <span role="status">Loading standings...</span>}
+                      </td>
+                    </tr>
+                  ) : leaderboardData.entries.length === 0 ? (
+                    <tr>
+                      <td colSpan={4 + contest.problems.length} className="px-4 py-12 text-center text-muted-foreground">
+                        {board.status === 'ready' ? 'No competitors on the scoreboard yet.' : 'Last successful snapshot contained no competitors.'}
                       </td>
                     </tr>
                   ) : (
@@ -832,44 +869,21 @@ export default function ContestDetailPage() {
                           {entry.penalty}
                         </td>
                         {contest.problems.map(p => {
-                          const prob = entry.problems[p.label]
-                          if (!prob) {
-                            return (
-                              <td
-                                key={p.label}
-                                className="px-4 py-3 text-center text-muted-foreground text-xs"
-                              >
-                                -
-                              </td>
-                            )
-                          }
-                          if (prob.isPendingFrozen) {
-                            return (
-                              <td key={p.label} className="px-4 py-3 text-center">
-                                <span className="px-2 py-0.5 rounded font-mono text-xs font-bold bg-amber-500/20 text-amber-600">
-                                  ?{prob.attempts > 1 ? ` (${prob.attempts})` : ''}
-                                </span>
-                              </td>
-                            )
-                          }
-                          if (prob.solved) {
-                            return (
-                              <td key={p.label} className="px-4 py-3 text-center">
-                                <div className="font-mono text-xs font-bold text-green-600 dark:text-green-400">
-                                  +{prob.attempts > 1 ? prob.attempts - 1 : ''}
-                                </div>
-                                <div className="text-[10px] text-muted-foreground font-mono">
-                                  {prob.solveTimeMinutes}m
-                                </div>
-                              </td>
-                            )
-                          }
+                          const cell = problemCell(entry.problemResults[p.label])
                           return (
-                            <td
-                              key={p.label}
-                              className="px-4 py-3 text-center font-mono text-xs text-red-500 font-semibold"
-                            >
-                              -{prob.attempts}
+                            <td key={p.label} className="px-3 py-3 text-center font-mono text-xs font-semibold">
+                              {cell.mark !== '-' && (
+                                <div className={cell.kind === 'solved' ? 'text-green-600 dark:text-green-400' : 'text-red-500'}>
+                                  {cell.mark}
+                                </div>
+                              )}
+                              {cell.mark === '-' && !cell.pending && <span className="text-muted-foreground">-</span>}
+                              {cell.solveTimeMinutes !== null && (
+                                <div className="text-[10px] text-muted-foreground font-mono">{cell.solveTimeMinutes}m</div>
+                              )}
+                              {cell.pending && (
+                                <span aria-label="Pending frozen submission" className="inline-block px-2 py-0.5 rounded bg-amber-500/20 text-amber-600">?</span>
+                              )}
                             </td>
                           )
                         })}

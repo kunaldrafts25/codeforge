@@ -574,10 +574,57 @@ test('Phase 3 complete contest lifecycle: authoring, registration, real submissi
   await waitForJudge(comp3SubData.id, 'WRONG_ANSWER')
   await expect(page3.getByText('WRONG_ANSWER').first()).toBeVisible({ timeout: 15000 })
 
+  // Assert the actual public server response before checking rendered rows.
+  async function readPublicStandings(page: Page, action: 'open' | 'refresh') {
+    const click = async (refresh: boolean) => {
+      const button = page.getByRole('button', {
+        name: refresh ? 'Refresh Standings' : 'Standings', exact: true,
+      })
+      await expect(button).toBeEnabled({timeout:20000})
+      const [response] = await Promise.all([
+        page.waitForResponse(r => {
+          const url = new URL(r.url())
+          return url.origin === 'http://localhost:5000' &&
+            url.pathname === `/api/contests/${contestSlug}/leaderboard` && r.request().method() === 'GET'
+        }, {timeout:20000}),
+        button.click(),
+      ])
+      return response
+    }
+    let response = await click(action === 'refresh')
+    if (response.status() === 429) {
+      const code = await safeErrorCode(response)
+      const retryAfter = response.headers()['retry-after'] ?? ''
+      expect(['JUDGE_CAPACITY','ACCOUNT_LOCKED'].includes(code)).toBe(false)
+      expect(/^(?:[1-9]|[1-5][0-9]|60)$/.test(retryAfter), 'Standings 429 requires bounded Retry-After').toBe(true)
+      console.log(JSON.stringify({event:'phase3.standings_throttled',retryAfter:Number(retryAfter),code}))
+      await page.waitForTimeout(Number(retryAfter)*1000 + 250)
+      response = await click(true)
+    }
+    expect(response.status(), `Standings GET status ${response.status()}`).toBe(200)
+    const data = await response.json() as {
+      contest:{slug:string}; isFrozen:boolean; entries:Array<{
+        userId:string; rank:number; score:number; penalty:number;
+        problemResults:Record<string,{solved:boolean;attempts:number;isPending:boolean;solveTimeMinutes:number|null}>
+      }>
+    }
+    expect(data.contest.slug).toBe(contestSlug)
+    expect(Array.isArray(data.entries)).toBe(true)
+    expect(data.entries.length).toBeLessThanOrEqual(100)
+    console.log(JSON.stringify({event:'phase3.standings_read',status:response.status(),rows:data.entries.length,frozen:data.isFrozen}))
+    return data
+  }
+
   // =========================================================================
   // 5. Standings table updates live with ICPC scoring (+penalty)
   // =========================================================================
-  await page1.getByRole('button', { name: /Standings/i }).click()
+  const initialBoard = await readPublicStandings(page1, 'open')
+  expect(initialBoard.isFrozen).toBe(false)
+  for (const [userId,rank,solved,attempts] of [[comp1User.id,1,true,1],[comp2User.id,2,true,2],[comp3User.id,3,false,1]] as const) {
+    const row = initialBoard.entries.find(entry => entry.userId === userId)
+    expect(row).toMatchObject({rank,problemResults:{A:{solved,attempts,isPending:false}}})
+    expect(typeof row?.penalty).toBe('number')
+  }
   await expect(page1.getByText('Competitor').first()).toBeVisible()
   await expect(page1.getByText('Penalty').first()).toBeVisible()
 
@@ -614,7 +661,11 @@ test('Phase 3 complete contest lifecycle: authoring, registration, real submissi
   await waitForJudge(comp3FreezeData.id, 'ACCEPTED')
 
   // Competitor 1 refreshes standings during freeze
-  await page1.getByRole('button', { name: /Refresh Standings/i }).click()
+  const frozenBoard = await readPublicStandings(page1,'refresh')
+  expect(frozenBoard.isFrozen).toBe(true)
+  expect(frozenBoard.entries.find(entry => entry.userId === comp3User.id)).toMatchObject({
+    score:0,penalty:0,problemResults:{A:{solved:false,attempts:1,isPending:true,solveTimeMinutes:null}},
+  })
   await expect(page1.getByText(/Scoreboard is frozen/i)).toBeVisible()
 
   // Competitor 3 shows pending frozen badge (?) on problem A
@@ -645,7 +696,9 @@ test('Phase 3 complete contest lifecycle: authoring, registration, real submissi
   })
 
   // Competitor 1 refreshes standings: board is unfrozen, freeze banner removed
-  await page1.getByRole('button', { name: /Refresh Standings/i }).click()
+  const finalBoard = await readPublicStandings(page1,'refresh')
+  expect(finalBoard.isFrozen).toBe(false)
+  expect(finalBoard.entries.find(entry => entry.userId === comp3User.id)?.problemResults.A).toMatchObject({solved:true,isPending:false})
   await expect(page1.getByText(/Scoreboard is frozen/i)).not.toBeVisible()
 
   // =========================================================================
