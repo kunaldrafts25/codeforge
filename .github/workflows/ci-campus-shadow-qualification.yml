@@ -1,9 +1,9 @@
 # One reviewed branch-only public-repository qualification. No user secrets,
 # artifact/cache storage, manual dispatch, PR jobs, deployment or publishing.
-# Stage: optional identity telemetry observer with synthetic unit and app-hook fixtures.
+# Stage: student aptitude outcome correctness, API fixture and visible label tests.
 # No actual campus fairness claim. Separate existing scanner lane is unchanged.
 # A successful run qualifies these tests only; not a release/security clearance.
-name: Campus identity shadow test-only qualification
+name: Campus student feedback test-only qualification
 on:
   push:
     branches: ['develop/codeforge-campus']
@@ -13,7 +13,7 @@ permissions:
   contents: read
 
 concurrency:
-  group: campus-identity-shadow-normal-qualification
+  group: campus-student-feedback-normal-qualification
   cancel-in-progress: false
 
 env:
