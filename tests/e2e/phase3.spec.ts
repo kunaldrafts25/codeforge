@@ -527,7 +527,58 @@ test('Phase 3 complete contest lifecycle: authoring, registration, real submissi
 
   // Drafts survive reload for the same authenticated competitor/problem/language.
   await codeArea1.fill('a,b=map(int,input().split());print(a+b) # saved draft')
-  await page1.reload()
+  // Observe real bootstrap/read responses on the same browser reload; never
+  // log URLs with query parameters, response bodies, cookies or user/code data.
+  async function observedEditorReload(attempt: number) {
+    const expected = [
+      ['csrf', '/api/auth/csrf'],
+      ['session', '/api/auth/me'],
+      ['detail', `/api/contests/${contestSlug}`],
+    ] as const
+    const pending = expected.map(async ([route, path]) => {
+      const response = await page1.waitForResponse(response => {
+        const url = new URL(response.url())
+        return url.origin === 'http://localhost:5000' && url.pathname === path &&
+          response.request().method() === 'GET'
+      }, { timeout: 15000 }).catch(() => null)
+      const status = response?.status() ?? null
+      const header = status === 429 ? response?.headers()['retry-after'] ?? '' : ''
+      const retrySeconds = /^(?:[1-9]|[1-5][0-9]|60)$/.test(header) ? Number(header) : null
+      return { route, status, retrySeconds }
+    })
+    await page1.reload()
+    const observed = await Promise.all(pending)
+    const selectorReady = await expect(page1.locator('select').first())
+      .toHaveValue('cpp').then(() => true, () => false)
+    const detailError = await page1.getByText('Contest details could not be verified. Try again.', { exact: true }).isVisible()
+    const notFound = await page1.getByText('Contest not found.', { exact: true }).isVisible()
+    const sealed = await page1.getByRole('heading', { name: 'Problems are Sealed', exact: true }).isVisible()
+    const empty = await page1.getByText('No problems have been released for this contest.', { exact: true }).isVisible()
+    const login = new URL(page1.url()).pathname === '/login'
+    console.log(JSON.stringify({
+      event: 'phase3.editor_reload', attempt, observed,
+      selectorReady, detailError, notFound, sealed, empty, login,
+    }))
+    return { observed, selectorReady }
+  }
+
+  let reloaded = await observedEditorReload(1)
+  const throttled = reloaded.observed.filter(row => row.status === 429)
+  if (throttled.length > 0) {
+    expect(reloaded.observed.every(row => row.status === 200 || row.status === 429 || row.status === null),
+      'Reload has non-throttle auth/detail error; do not retry').toBe(true)
+    expect(throttled.every(row => row.retrySeconds !== null),
+      'Reload HTTP 429 requires explicit bounded Retry-After').toBe(true)
+    const seconds = Math.max(...throttled.map(row => row.retrySeconds!))
+    console.log(JSON.stringify({ event: 'phase3.editor_reload_throttled', seconds }))
+    await page1.waitForTimeout(seconds * 1000 + 250)
+    // Reload once through the normal browser bootstrap; no auth or CSRF bypass.
+    reloaded = await observedEditorReload(2)
+  }
+  expect(reloaded.observed.every(row => row.status === 200),
+    'Reload must return successful CSRF/session/contest detail reads; see status-only diagnostic').toBe(true)
+  expect(reloaded.selectorReady,
+    'Reload editor missing or not initialized despite reads; see bounded UI diagnostic').toBe(true)
   await expect(page1.locator('select').first()).toHaveValue('cpp')
   await page1.locator('select').first().selectOption('python')
   await expect(codeArea1).toHaveValue('a,b=map(int,input().split());print(a+b) # saved draft')
