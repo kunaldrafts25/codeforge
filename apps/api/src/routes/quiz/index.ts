@@ -37,15 +37,17 @@ function frozen(snapshot: unknown) {
 }
 
 function eligible(test: {
+  ownerClubId: string | null
   status: string
   isAdaptive: boolean
   proctorLevel: string
   requireWebcam: boolean
   requireFullscreen: boolean
   requireScreenShare: boolean
-  items: { question: { type: string; status: string } }[]
+  items: { question: { ownerClubId: string | null; type: string; status: string } }[]
 }): boolean {
   return (
+    test.ownerClubId === null &&
     test.status === 'published' &&
     !test.isAdaptive &&
     test.proctorLevel === 'off' &&
@@ -55,6 +57,7 @@ function eligible(test: {
     test.items.length > 0 &&
     test.items.every(
       i =>
+        i.question.ownerClubId === null &&
         i.question.status === 'LIVE' &&
         supported.includes(i.question.type as (typeof supported)[number])
     )
@@ -155,7 +158,7 @@ async function ownedAttempt(id: string, userId: string) {
       responses: { orderBy: { presentedOrder: 'asc' } },
     },
   })
-  if (!attempt) throw notFound('ATTEMPT_NOT_FOUND', 'Attempt not found')
+  if (!attempt || attempt.test.ownerClubId !== null) throw notFound('ATTEMPT_NOT_FOUND', 'Attempt not found')
   return attempt
 }
 
@@ -167,7 +170,7 @@ async function finalize(id: string, userId: string, requireExpiry = false) {
           where: { id, userId },
           include: { test: true, responses: true },
         })
-        if (!attempt) throw notFound('ATTEMPT_NOT_FOUND', 'Attempt not found')
+        if (!attempt || attempt.test.ownerClubId !== null) throw notFound('ATTEMPT_NOT_FOUND', 'Attempt not found')
         if (attempt.submittedAt) return attempt
         const now = new Date()
         if (requireExpiry && now.getTime() < deadline(attempt.deadlineAt)) {
@@ -355,7 +358,7 @@ export const quizRoutes: FastifyPluginAsyncZod = async app => {
 
   app.get('/tests', async () => {
     const tests = await prisma.quizTest.findMany({
-      where: { status: 'published', isAdaptive: false, proctorLevel: 'off' },
+      where: { ownerClubId: null, status: 'published', isAdaptive: false, proctorLevel: 'off' },
       include: { items: { include: { question: true } } },
       orderBy: { createdAt: 'desc' },
     })
@@ -389,7 +392,7 @@ export const quizRoutes: FastifyPluginAsyncZod = async app => {
     async request => {
       const userId = request.user!.id
       const test = await prisma.quizTest.findUnique({ where: { slug: request.params.slug } })
-      if (!test || test.status !== 'published') throw notFound('TEST_NOT_FOUND', 'Test not found')
+      if (!test || test.ownerClubId !== null || test.status !== 'published') throw notFound('TEST_NOT_FOUND', 'Test not found')
       try {
         return await withSerializationRetry(() =>
           prisma.$transaction(

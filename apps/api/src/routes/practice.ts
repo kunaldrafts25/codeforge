@@ -14,6 +14,7 @@ import {
   validatePracticeValue,
 } from '@codeforge/shared'
 import { z } from 'zod'
+import { legacyPublicProblem } from '../clubs/authority.js'
 import { conflict, forbidden, HttpError, notFound } from '../errors.js'
 import { canonical, executionAvailability, hash, publicPackage } from '../practice/package.js'
 
@@ -46,7 +47,12 @@ async function admit(
     where: { ownerId_idempotencyKey: { ownerId, idempotencyKey: body.idempotencyKey } },
   })
   if (existing) {
-    const original = await prisma.practiceVersion.findUnique({ where: { id: existing.versionId } })
+    const original = await prisma.practiceVersion.findUnique({
+      where: { id: existing.versionId },
+      include: { problem: { select: { ownerClubId: true } } },
+    })
+    if (!original || original.problem.ownerClubId !== null)
+      throw notFound('PROBLEM_NOT_FOUND', 'Published version not found')
     if (
       existing.scope !== 'PRACTICE' ||
       original?.problemId !== body.problemId ||
@@ -64,6 +70,7 @@ async function admit(
     where: {
       ...(body.versionId ? { id: body.versionId } : {}),
       problemId: body.problemId,
+      problem: legacyPublicProblem(),
       status: 'PUBLISHED',
       withdrawnAt: null,
     },
@@ -143,7 +150,7 @@ export const practiceRoutes: FastifyPluginAsyncZod = async app => {
     async request => {
       const v = await prisma.practiceVersion.findFirst({
         where: {
-          problem: { slug: request.params.slug, status: 'PUBLISHED', isPublic: true },
+          problem: { slug: request.params.slug, ...legacyPublicProblem() },
           status: 'PUBLISHED',
           withdrawnAt: null,
         },
@@ -162,6 +169,7 @@ export const practiceRoutes: FastifyPluginAsyncZod = async app => {
       // ── P3-R2 fix: scope filter – practice history must not include contest jobs. ──
       const where = {
         ownerId: request.user!.id,
+        version: { problem: { ownerClubId: null } },
         kind: { in: ['RUN', 'SUBMIT'] },
         scope: 'PRACTICE',
       }
@@ -197,6 +205,7 @@ export const practiceRoutes: FastifyPluginAsyncZod = async app => {
         where: {
           id: request.params.id,
           ownerId: request.user!.id,
+          version: { problem: { ownerClubId: null } },
           kind: { in: ['RUN', 'SUBMIT'] },
           // ── P3-R2 fix: scope filter – practice job detail must not expose contest jobs. ──
           scope: 'PRACTICE',
@@ -261,6 +270,7 @@ export const practiceRoutes: FastifyPluginAsyncZod = async app => {
           where: {
             id: request.params.id,
             ownerId: request.user!.id,
+            version: { problem: { ownerClubId: null } },
             kind: { in: ['RUN', 'SUBMIT'] },
             // ── P3-R2 fix: scope filter – contest jobs CANNOT be cancelled via practice endpoint. ──
             scope: 'PRACTICE',

@@ -89,13 +89,15 @@ function createTestStore() {
       findMany: async ({ where, orderBy, include }: RecordLike) => {
         let list = [...contests.values()]
         if (where?.isRated !== undefined) list = list.filter(c => c.isRated === where.isRated)
-        if (where?.status) list = list.filter(c => c.status === where.status)
+        if (typeof where?.status === 'string') list = list.filter(c => c.status === where.status)
+        if (where?.status?.not) list = list.filter(c => c.status !== where.status.not)
+        if (where?.ownerClubId === null) list = list.filter(c => c.ownerClubId === null)
         if (where?.isPublic !== undefined) list = list.filter(c => c.isPublic === where.isPublic)
         return list.map(c => hydrateContest(c, include))
       },
       create: async ({ data }: RecordLike) => {
         const id = data.id ?? `contest-${contests.size + 1}`
-        const c = { ...data, id }
+        const c = { ownerClubId: null, ...data, id }
         contests.set(id, c)
         return c
       },
@@ -175,9 +177,9 @@ function createTestStore() {
       },
     },
     practiceVersion: {
-      findUnique: async ({ where, select }: RecordLike) => {
+      findUnique: async ({ where, select, include }: RecordLike) => {
         const v = practiceVersions.get(where.id)
-        return v ?? null
+        return v && include?.problem ? { ...v, problem: { ownerClubId: null, ...practiceProblems.get(v.problemId) } } : v ?? null
       },
       findUniqueOrThrow: async ({ where, select }: RecordLike) => {
         const v = practiceVersions.get(where.id)
@@ -191,7 +193,7 @@ function createTestStore() {
           include?.problem
             ? {
                 ...v,
-                problem: practiceProblems.get(v.problemId) ?? { id: v.problemId, title: 'Prob' },
+                problem: { ownerClubId: null, id: v.problemId, title: 'Prob', ...practiceProblems.get(v.problemId) },
               }
             : v
         )
@@ -948,6 +950,7 @@ describe('Scoring — ICPC rules', () => {
     const publicResult = computeScoreboard(submissions, {
       startTime: start,
       freezeAt: freeze,
+      ownerClubId: null,
       isPublic: true,
       problemLabels: ['A', 'B'],
       participants: [
@@ -1069,6 +1072,7 @@ describe('P3-R1 & P3-R6 — Submission idempotency, post-deadline retries & conc
     testStore.contests.set(contestEndedId, {
       id: contestEndedId,
       status: 'ACTIVE',
+      ownerClubId: null,
       isPublic: true,
       startTime: pastStart,
       endTime: pastEnd,
@@ -1251,6 +1255,7 @@ describe('P3-R1 & P3-R6 — Submission idempotency, post-deadline retries & conc
     const liveContest = {
       id: liveContestId,
       status: 'ACTIVE',
+      ownerClubId: null,
       isPublic: true,
       startTime: new Date(Date.now() - 3600000),
       endTime: new Date(Date.now() + 3600000),
@@ -1305,6 +1310,7 @@ describe('P3-R1 & P3-R6 — Submission idempotency, post-deadline retries & conc
     const liveContest = {
       id: quotaContestId,
       status: 'ACTIVE',
+      ownerClubId: null,
       isPublic: true,
       startTime: new Date(Date.now() - 3600000),
       endTime: new Date(Date.now() + 3600000),
@@ -1364,6 +1370,7 @@ describe('P3-R1 & P3-R6 — Submission idempotency, post-deadline retries & conc
       id: regContestId,
       slug: 'capacity-contest',
       status: 'ACTIVE',
+      ownerClubId: null,
       isPublic: true,
       startTime: new Date(Date.now() + 7200000),
       endTime: new Date(Date.now() + 14400000),
@@ -2277,6 +2284,7 @@ describe('P3-R4 — Dependent rating replay & disqualified user handling', () =>
       slug: 'replay-contest',
       status: 'FINALIZED',
       isRated: true,
+      ownerClubId: null,
       isPublic: true,
       startTime: new Date('2026-10-10T10:00:00Z'),
       endTime: new Date('2026-10-10T15:00:00Z'),

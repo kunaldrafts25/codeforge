@@ -102,3 +102,19 @@ export function isEmbargoEligible(input: {
   return input.publishedEver === false && input.privateReviewApproved === true &&
     input.sameClub === true && input.provenance === 'fresh-private'
 }
+
+/** Legacy public discovery and admission have no club membership context.
+ * Treat missing ownership and draft state as private, not as legacy content.
+ */
+export function isLegacyPublicContest(contest: {
+  ownerClubId: string | null
+  isPublic: boolean
+  status: string
+} | null): boolean {
+  return contest !== null && contest.ownerClubId === null &&
+    contest.isPublic === true && ['SCHEDULED', 'RUNNING', 'ENDED', 'FINALIZED', 'CANCELLED'].includes(contest.status)
+}
+
+export function legacyPublicProblem() {
+  return { ownerClubId: null, isPublic: true, status: 'PUBLISHED' as const }
+}
