@@ -214,6 +214,8 @@ a {
 }
 
 /* Student workspace: scoped editorial visual identity, using no external fonts. */
+html.light { color-scheme: light; }
+html.dark { color-scheme: dark; }
 :root {
   --cf-paper: #f6f7f2;
   --cf-panel: #fff;

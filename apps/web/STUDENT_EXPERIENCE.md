@@ -56,3 +56,36 @@ availability, grading/ranking correctness or operational readiness.
   before all dependencies finished. Full frontend build, genuine route browser
   rendering and screenshots remain unverified; no static mock screenshot is
   substituted for an actual app route.
+
+## Manual local browser verification
+
+`apps/web/scripts/verify-student-ui.mjs` is an opt-in browser smoke for an
+actual locally built/running Next route, not a mock-rendered page. After
+the repository's frozen frontend dependencies and a compatible local Chromium
+browser are verified, start the app and run the local smoke, for example:
+
+```sh
+NEXT_PUBLIC_API_URL=http://127.0.0.1:18921/api pnpm --filter @codeforge/web exec next dev -H 127.0.0.1 -p 18920
+# In a separate local terminal:
+node apps/web/scripts/verify-student-ui.mjs
+```
+
+The script restricts application/API origins to distinct unauthenticated
+127.0.0.1 HTTP ports, blocks other HTTP traffic and non-GET actions, and
+screenshots the actual app only with its API unavailable. It then exercises
+rubric-like UI states through explicit synthetic read-only response fixtures,
+without taking fixture-data screenshots or calling production. The smoke checks
+desktop/mobile overflow, theme selection, Escape and menu focus, reviewed
+test availability, disabled/available judge, ranking/contest error states,
+verified empty state and account totals. This is not judge execution or backend
+integration verification. No GitHub Actions required. Browser binary may be
+selected explicitly with `CODEFORGE_BROWSER_BINARY` for a compatible local
+Chromium; do not point this harness at a public URL.
+
+After cloud restoration the exact UI commit and unchanged P3 lock were
+reconstructed. Thirteen projection assertions and 22 route/accessibility
+source assertions passed again. The small follow-up adds native control color
+scheme, focusable anchor targets and loading/status announcements; these are
+source-reviewed until the actual local browser smoke passes. The browser smoke
+script itself passes the Node syntax check, not browser execution. Full build
+and browser remain separate verification gates.

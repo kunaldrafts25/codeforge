@@ -91,7 +91,7 @@ export default function LeaderboardPage() {
           </p>
         </div>
         {loaded && !loading && !error ? (
-          <div className="text-xs text-muted-foreground text-right">
+          <div className="text-xs text-muted-foreground text-right" role="status">
             <p>{data.total} active rated competitors</p>
             {data.asOfTime && !Number.isNaN(Date.parse(data.asOfTime)) ? (
               <p>As of {new Date(data.asOfTime).toLocaleString()}</p>
@@ -117,7 +117,7 @@ export default function LeaderboardPage() {
               {loading || (!loaded && !error) ? (
                 <tr>
                   <td colSpan={6} className="px-6 py-16 text-center text-muted-foreground">
-                    Loading standings...
+                    <span role="status">Loading standings...</span>
                   </td>
                 </tr>
               ) : error ? (

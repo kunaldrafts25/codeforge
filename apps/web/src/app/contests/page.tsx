@@ -114,7 +114,7 @@ export default function ContestsPage() {
       </div>
 
       {loading ? (
-        <div className="text-center py-16 text-muted-foreground">Loading contests...</div>
+        <div className="text-center py-16 text-muted-foreground" role="status">Loading contests...</div>
       ) : error ? (
         <div className="text-center py-16 bg-card border border-border rounded-xl">
           <p role="alert" className="text-muted-foreground">{error}</p>

@@ -87,7 +87,7 @@ export default function Home() {
             </div>
           </div>
 
-          <aside id="study" className="cf-sprint" aria-labelledby="study-title">
+          <aside id="study" tabIndex={-1} className="cf-sprint" aria-labelledby="study-title">
             <div className="cf-sprint-head">
               <span className="cf-kicker">Your study session</span>
               <Compass size={22} aria-hidden="true" />
