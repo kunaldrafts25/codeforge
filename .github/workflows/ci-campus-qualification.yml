@@ -1,8 +1,8 @@
 # One reviewed branch-only public-repository qualification. No user secrets,
 # artifact/cache storage, manual dispatch, PR jobs, deployment or publishing.
-# Stage 5: rerun full Phase 3 after test-only Upcoming-tab correction.
-# Prior normal checks and staff privacy tests passed at 5c3e733; product source
-# unchanged. Representative Phase 2 restore uses a separate concurrency group.
+# Stage 6: separate observed representative restore before mandatory legacy
+# browser regression. Prior 1000-job capacity is separate, not repeated.
+# No claim of restoring the previously removed 1000-job disposable database.
 name: Campus test-only qualification
 on:
   push:
@@ -13,7 +13,7 @@ permissions:
   contents: read
 
 concurrency:
-  group: campus-phase3-upcoming-qualification
+  group: campus-phase2-restore-first
   cancel-in-progress: false
 
 env:
@@ -29,10 +29,10 @@ env:
   SENTRY_DSN: ''
 
 jobs:
-  phase3-api-browser-restore:
+  phase2-representative-browser-restore:
     if: ${{ github.event_name == 'push' && github.repository == 'kunaldrafts25/codeforge' && github.ref == 'refs/heads/develop/codeforge-campus' }}
     runs-on: ubuntu-24.04
-    timeout-minutes: 90
+    timeout-minutes: 45
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
@@ -46,7 +46,7 @@ jobs:
           node-version: '20'
       - run: pnpm install --frozen-lockfile
       - run: pnpm exec playwright install --with-deps chromium
-      - name: Actual contest API, 100 fixed queued submissions, recovery, browser and restore
+      - name: Actual representative real-worker browser, legacy regression and all-table restore
         shell: bash
         run: |
           set -euo pipefail
@@ -67,7 +67,6 @@ jobs:
           # The checked-in setup uses an isolated disposable privileged control
           # plane only, not a host Docker bind or privileged candidate.
           source scripts/setup-judge.sh
-          # No fixture reduction or skip flag. The checked-in driver creates
-          # its own random loopback database and local synthetic credentials.
-          bash scripts/verify-phase3-judge.sh
+          # Separate scope: actual fixed browser/restore test; no capacity substitute.
+          CODEFORGE_PHASE2_BROWSER_RESTORE_FIXTURE=1 bash scripts/verify-phase2-browser-restore.sh
 
