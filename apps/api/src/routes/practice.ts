@@ -17,6 +17,7 @@ import { z } from 'zod'
 import { legacyPublicProblem } from '../clubs/authority.js'
 import { conflict, forbidden, HttpError, notFound } from '../errors.js'
 import { canonical, executionAvailability, hash, publicPackage } from '../practice/package.js'
+import { recordedSolveRoutes } from './recorded-solve.js'
 
 const idParam = z.object({ id: z.string().uuid() })
 const pageQuery = z.object({
@@ -128,6 +129,7 @@ async function admit(
 }
 
 export const practiceRoutes: FastifyPluginAsyncZod = async app => {
+  await app.register(recordedSolveRoutes)
   app.get('/capabilities', async () => ({
     ...(await executionAvailability()),
     languages: ['cpp', 'python', 'java', 'javascript'],
