@@ -446,7 +446,14 @@ function createTestStore() {
       },
     },
     practiceJudgeRuntime: {
-      findFirst: async () => runtimes[0] ?? null,
+      findFirst: async () => {
+        const runtime = runtimes[0]
+        if (!runtime) return null
+        // Synthetic heartbeat on every mock read, so CPU scheduling cannot
+        // expire the test fixture while unrelated route assertions run.
+        const heartbeatAt = new Date()
+        return { ...runtime, heartbeatAt, expiresAt: new Date(heartbeatAt.getTime() + 45_000) }
+      },
     },
     auditLog: {
       create: async ({ data }: RecordLike) => {
@@ -581,15 +588,27 @@ vi.mock('@codeforge/db', async importOriginal => {
   }
 })
 
-// Enable runtime availability for draft/seal
+// Synthetic-only fixture for unrelated route-specific verdicts, aligned
+// with judge admission contract 38c44ee. Never a real worker certificate.
 process.env.FORGE_PRACTICE_ENABLED = '1'
-const executionPolicy = { type: 'gvisor', limits: { timeMs: 1000, memoryMb: 256 } }
+const executionPolicy = {
+  image: 'sha256:' + hash('synthetic fixture image'),
+  runtimeHash: '88a87d5d6d06160d4c144f51f95ec6dd6fe0fc6b02697eb877876683c5b57a91',
+  supervisorHash: '3d65a10fc142a500f3d01b91eec6234f4f85041e32914eac149995c68c829a29',
+  harnessHash: '0abe437751202203f2f11b0c700177830fa69d5d393506762d7272d5012b8bee',
+  checkerHash: 'e734506dc12395d3722314a7d5e12d3bae74b15f82279a3f0a9151a85ff0506b',
+  versions: 'g++ 12.2.0\nPython 3.11.2\njavac 17.0.20.1\nv22.20.0\n',
+  version: 'p2-resident-memory-heap-headroom-typed-checkers-names-2',
+}
+const fixtureHeartbeatAt = new Date()
 testStore.runtimes.push({
-  id: 'runtime-1',
+  id: 'worker_' + 'a'.repeat(32),
   policy: executionPolicy,
   policyHash: hash(canonical(executionPolicy)),
-  heartbeatAt: new Date(),
-  expiresAt: new Date(Date.now() + 86400000),
+  evidenceHash: hash('synthetic fixture evidence; not a verified runtime'),
+  verifiedAt: new Date(fixtureHeartbeatAt.getTime() - 1000),
+  heartbeatAt: fixtureHeartbeatAt,
+  expiresAt: new Date(fixtureHeartbeatAt.getTime() + 45_000),
 })
 
 import {
