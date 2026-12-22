@@ -405,7 +405,6 @@ test('review, mail, candidate resume, isolated score, withdrawal and access rule
       let lastCsrfStatus: number | null = null
       let lastLoginStatus: number | null = null
       let lastMeStatus: number | null = null
-      let lastCsrfResponse: Response | null = null
       let loginRequestObserved = false
       const observeReplacementRequest = (request: Request) => {
         const url = new URL(request.url())
@@ -416,101 +415,103 @@ test('review, mail, candidate resume, isolated score, withdrawal and access rule
         const url = new URL(response.url())
         const method = response.request().method()
         if (url.origin !== apiOrigin) return
-        if (url.pathname === '/api/auth/csrf' && method === 'GET') {
-          lastCsrfStatus = response.status()
-          lastCsrfResponse = response
-        }
+        if (url.pathname === '/api/auth/csrf' && method === 'GET') lastCsrfStatus = response.status()
         else if (url.pathname === '/api/auth/login' && method === 'POST') lastLoginStatus = response.status()
         else if (url.pathname === '/api/auth/me' && method === 'GET') lastMeStatus = response.status()
         else return
-        console.log(JSON.stringify({ event: 'phase1.replacement_auth_response',
-          method, path: url.pathname, status: response.status() }))
+        console.log(JSON.stringify({event:'phase1.replacement_auth_response',method,path:url.pathname,status:response.status()}))
+      }
+      const safeAuthCode = async (response: Response) => {
+        let body: unknown
+        try { body = await response.json() } catch { return 'HTTP_' + response.status() }
+        if (!body || typeof body !== 'object' || !('error' in body) ||
+            !body.error || typeof body.error !== 'object' || !('code' in body.error) ||
+            typeof body.error.code !== 'string' || !/^[A-Z][A-Z0-9_]{0,63}$/.test(body.error.code))
+          return 'HTTP_' + response.status()
+        return body.error.code
       }
       expiredPage.on('response', observeReplacementAuth)
       expiredPage.on('request', observeReplacementRequest)
       try {
-        try {
-          const navigation = await expiredPage.goto('/login', { waitUntil: 'domcontentloaded', timeout: 20_000 })
-          console.log(JSON.stringify({ event: 'phase1.replacement_login_page_loaded', status: navigation?.status() ?? null }))
-        } catch {
-          throw new Error('Replacement login navigation did not complete within 20s')
+        const navigateAndObserveBootstrap = async () => {
+          lastCsrfStatus = lastLoginStatus = lastMeStatus = null
+          loginRequestObserved = false
+          const [csrfResponse,navigation] = await Promise.all([
+            expiredPage.waitForResponse(response => {
+              const url = new URL(response.url())
+              return url.origin === apiOrigin && url.pathname === '/api/auth/csrf' &&
+                response.request().method() === 'GET'
+            }, {timeout:20_000}),
+            expiredPage.goto('/login',{waitUntil:'domcontentloaded',timeout:20_000}),
+          ])
+          expect(navigation?.status()).toBe(200)
+          // Inspect only a boolean derived from actual document HTML; never
+          // print document content or auth payloads in assertion failures.
+          const html = await navigation!.text()
+          expect(/<fieldset\b[^>]*\bdisabled(?:=""|="disabled"|\s|>)/i.test(html),
+            'Actual SSR login fieldset must be disabled before hydration').toBe(true)
+          console.log(JSON.stringify({event:'phase1.replacement_login_page_loaded',status:200,ssrDisabled:true,csrf:csrfResponse.status()}))
+          return csrfResponse
         }
-        const submitReplacementLogin = async (): Promise<{kind:'login'|'csrf-throttled';response:Response}> => {
-          try {
-            await expiredPage.getByLabel('Email').fill(expiredEmail, { timeout: 20_000 })
-            await expiredPage.getByLabel('Password').fill(replacementPassword, { timeout: 20_000 })
-          } catch {
-            throw new Error('Replacement login inputs did not become actionable within 20s')
-          }
+        let bootstrap = await navigateAndObserveBootstrap()
+        let recoveredBootstrap = false
+        if (bootstrap.status() === 429) {
+          const code = await safeAuthCode(bootstrap)
+          const retryAfter = bootstrap.headers()['retry-after'] ?? ''
+          expect(code,'CSRF GET must not retry account lock').not.toBe('ACCOUNT_LOCKED')
+          expect(/^(?:[1-9]|[1-5][0-9]|60)$/.test(retryAfter),
+            `CSRF GET 429 (${code}) requires explicit bounded Retry-After`).toBe(true)
+          await expect(expiredPage.getByText('Secure sign-in is temporarily unavailable.',{exact:false})).toBeVisible({timeout:20_000})
+          await expect(expiredPage.getByRole('button',{name:'Sign In',exact:true})).toBeDisabled()
+          expect(loginRequestObserved,'No credential POST before successful bootstrap').toBe(false)
+          console.log(JSON.stringify({event:'phase1.replacement_csrf_throttle',status:429,seconds:Number(retryAfter)}))
+          await expiredPage.waitForTimeout(Number(retryAfter)*1000+250)
+          recoveredBootstrap = true
+          bootstrap = await navigateAndObserveBootstrap()
+        }
+        expect(bootstrap.status(),'Fresh actual bootstrap CSRF GET must succeed').toBe(200)
+        // Form readiness depends on hydration, successful CSRF bootstrap and
+        // completion of /auth/me. Never fill or submit server-rendered controls.
+        const signIn = expiredPage.getByRole('button',{name:'Sign In',exact:true})
+        await expect(signIn).toBeEnabled({timeout:20_000})
+        expect(lastMeStatus,'Revoked session must be logged out after bootstrap').toBe(401)
+        expect(loginRequestObserved).toBe(false)
+        milestone('replacement-login-ready')
+        const submitReplacementLogin = async () => {
+          await expect(signIn).toBeEnabled({timeout:20_000})
+          await expiredPage.getByLabel('Email').fill(expiredEmail,{timeout:20_000})
+          await expiredPage.getByLabel('Password').fill(replacementPassword,{timeout:20_000})
           lastLoginStatus = null
-          lastCsrfStatus = null
-          lastCsrfResponse = null
           loginRequestObserved = false
           milestone('replacement-login-ui-submit')
           try {
-            const [loginResponse] = await Promise.all([
+            const [response] = await Promise.all([
               expiredPage.waitForResponse(response => {
                 const url = new URL(response.url())
                 return url.origin === apiOrigin && url.pathname === '/api/auth/login' &&
                   response.request().method() === 'POST'
-              }, { timeout: 20_000 }),
-              expiredPage.getByRole('button', { name: 'Sign In', exact: true }).click({ timeout: 20_000 }),
+              },{timeout:20_000}),
+              signIn.click({timeout:20_000}),
             ])
-            return {kind:'login',response:loginResponse}
+            return response
           } catch {
-            // The real Axios interceptor cannot issue a credential POST when
-            // its CSRF prerequisite GET rejects. Retry only that proven case,
-            // never a sent credential request whose response may be missing.
-            const csrf = lastCsrfResponse as Response | null
-            if (!loginRequestObserved && lastLoginStatus === null && csrf?.status() === 429)
-              return {kind:'csrf-throttled',response:csrf}
-            // A missing POST is different from a rejected login. No guessing
-            // about passwords, no arbitrary retries and no raw network data.
-            const failure = lastLoginStatus === null ? 'No login POST response' : 'Login POST observed but action incomplete'
-            throw new Error(`${failure} within 20s (CSRF=${lastCsrfStatus ?? 'none'}, login=${lastLoginStatus ?? 'none'}, me=${lastMeStatus ?? 'none'})`)
+            throw new Error(`Replacement login failed to return an exact POST response within 20s (requestObserved=${loginRequestObserved}, CSRF=${lastCsrfStatus ?? 'none'}, login=${lastLoginStatus ?? 'none'}, me=${lastMeStatus ?? 'none'})`)
           }
         }
-        const safeLoginCode = async (response: Response) => {
-          let body: unknown
-          try { body = await response.json() } catch { return 'HTTP_' + response.status() }
-          if (!body || typeof body !== 'object' || !('error' in body) ||
-              !body.error || typeof body.error !== 'object' || !('code' in body.error) ||
-              typeof body.error.code !== 'string' || !/^[A-Z][A-Z0-9_]{0,63}$/.test(body.error.code))
-            return 'HTTP_' + response.status()
-          return body.error.code
-        }
-        let result = await submitReplacementLogin()
-        if (result.kind === 'csrf-throttled') {
-          const code = await safeLoginCode(result.response)
-          const retryAfter = result.response.headers()['retry-after'] ?? ''
-          expect(code, 'CSRF GET must not retry an account lock').not.toBe('ACCOUNT_LOCKED')
+        let replacementLogin = await submitReplacementLogin()
+        if (replacementLogin.status() === 429 && !recoveredBootstrap) {
+          const code = await safeAuthCode(replacementLogin)
+          const retryAfter = replacementLogin.headers()['retry-after'] ?? ''
+          expect(code,'Replacement login must not retry an account lock').not.toBe('ACCOUNT_LOCKED')
           expect(/^(?:[1-9]|[1-5][0-9]|60)$/.test(retryAfter),
-            `CSRF GET 429 (${code}) requires explicit bounded Retry-After`).toBe(true)
-          expect(loginRequestObserved,'No credential POST may have been sent before CSRF recovery').toBe(false)
-          console.log(JSON.stringify({event:'phase1.replacement_csrf_throttle',status:429,seconds:Number(retryAfter)}))
-          await expiredPage.waitForTimeout(Number(retryAfter)*1000 + 250)
-          // A new real login page clears the failed in-memory CSRF promise.
-          const navigation = await expiredPage.goto('/login',{waitUntil:'domcontentloaded',timeout:20_000})
-          expect(navigation?.status()).toBe(200)
-          result = await submitReplacementLogin()
-          expect(result.kind,'CSRF recovery is bounded to a single fresh UI attempt').toBe('login')
-          expect(lastCsrfStatus,'Fresh UI must acquire its own successful CSRF GET').toBe(200)
-        } else if (result.response.status() === 429) {
-          // Preserve existing single exact POST 429 fixture recovery. Never
-          // stack a POST retry on top of a CSRF prerequisite recovery.
-          const code = await safeLoginCode(result.response)
-          const retryAfter = result.response.headers()['retry-after'] ?? ''
-          expect(code, 'Replacement login must not retry an account lock').not.toBe('ACCOUNT_LOCKED')
-          expect(/^(?:[1-9]|[1-5][0-9]|60)$/.test(retryAfter), `Login HTTP 429 (${code}) requires explicit bounded Retry-After`).toBe(true)
+            `Login HTTP 429 (${code}) requires explicit bounded Retry-After`).toBe(true)
           console.log(JSON.stringify({event:'phase1.replacement_login_throttle',status:429,seconds:Number(retryAfter)}))
-          await expiredPage.waitForTimeout(Number(retryAfter)*1000 + 250)
-          result = await submitReplacementLogin()
-          expect(result.kind,'No additional CSRF retry after POST throttle').toBe('login')
+          await expiredPage.waitForTimeout(Number(retryAfter)*1000+250)
+          replacementLogin = await submitReplacementLogin()
         }
-        const replacementLogin = result.response
-        const loginCode = replacementLogin.status() === 200 ? 'OK' : await safeLoginCode(replacementLogin)
-        console.log(JSON.stringify({ event: 'phase1.replacement_login_status', status: replacementLogin.status(), code: loginCode }))
-        expect(replacementLogin.status(), `Replacement login response: ${loginCode}`).toBe(200)
+        const loginCode = replacementLogin.status() === 200 ? 'OK' : await safeAuthCode(replacementLogin)
+        console.log(JSON.stringify({event:'phase1.replacement_login_status',status:replacementLogin.status(),code:loginCode}))
+        expect(replacementLogin.status(),`Replacement login response: ${loginCode}`).toBe(200)
         await expect(expiredPage).toHaveURL(/aptitude/)
       } finally {
         expiredPage.off('response', observeReplacementAuth)

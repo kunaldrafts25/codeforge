@@ -20,6 +20,7 @@ interface User {
 interface AuthContextType {
   user: User | null
   loading: boolean
+  csrfReady: boolean
   refresh: () => Promise<void>
   login: (email: string, password: string) => Promise<void>
   register: (email: string, username: string, password: string) => Promise<void>
@@ -28,17 +29,20 @@ interface AuthContextType {
 
 const AuthContext = createContext<AuthContextType | undefined>(undefined)
 
-async function bootstrapCsrf(): Promise<void> {
+async function bootstrapCsrf(): Promise<boolean> {
   try {
     await ensureCsrf()
+    return true
   } catch {
-    // ignore — CSRF cookie may already be set
+    // Existing non-login callers retain their bounded request behavior.
+    return false
   }
 }
 
 export function AuthProvider({ children }: { children: ReactNode }) {
   const [user, setUser] = useState<User | null>(null)
   const [loading, setLoading] = useState(true)
+  const [csrfReady, setCsrfReady] = useState(false)
 
   const refresh = useCallback(async () => {
     try {
@@ -51,8 +55,9 @@ export function AuthProvider({ children }: { children: ReactNode }) {
 
   useEffect(() => {
     void (async () => {
-      await bootstrapCsrf()
+      const ready = await bootstrapCsrf()
       await refresh()
+      setCsrfReady(ready)
       setLoading(false)
     })()
   }, [refresh])
@@ -75,7 +80,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   }
 
   return (
-    <AuthContext.Provider value={{ user, loading, refresh, login, register, logout }}>
+    <AuthContext.Provider value={{ user, loading, csrfReady, refresh, login, register, logout }}>
       {children}
     </AuthContext.Provider>
   )
