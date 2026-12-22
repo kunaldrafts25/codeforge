@@ -17,13 +17,29 @@ success or silent repair. The API output contains no other owner, source, answer
 problem-version/job IDs, private evidence, or request-provided identity.
 The existing global admission quota remains unchanged.
 
+Auth source review: `apps/api/src/auth/plugin.ts` validates access-cookie
+signature, session ID and user match, revocation and expiry, and current
+unbanned user before assigning request.user; `requireAuth` then rejects
+missing identity. `/login` in `apps/api/src/routes/auth.ts` independently
+requires verified email before issuing a session; the existing auth plugin
+does not recheck email verification on each read. This route preserves
+that policy rather than introducing client-controlled identity. The actual
+Fastify injection fixture supplies synthetic authentication, not a live
+cookie/session proof.
+
 The underlying `packages/db/src/practice-queue.ts` fenced completion transaction
 maintains PracticeSolve from latest terminal practice SUBMIT generations only.
 A future complete progress award should use an independently validated durable
 receipt with canonical/version mapping, original authoritative completion time,
 and explicit correction/retraction events; a snapshot of this historical ledger
 is not enough to infer lifetime points or UTC streaks. The existing ledger jobId
-is not an FK, so read validation is necessary.
+is not an FK, so read validation is necessary. `apps/judge-worker/src/runner.ts`
+returns `privateEvidence.executed: true` on completed sandbox evidence;
+`service.ts` passes that result to `completePracticeJob`, which persists
+`privateResult` and updates the solve ledger in the same fenced transaction.
+The reader checks that stored boolean by JSON predicate without selecting
+private evidence. This is a recorded provenance check, not independent
+runtime attestation; fixture flags are intentionally synthetic.
 
 ## Daily assignment next gates
 

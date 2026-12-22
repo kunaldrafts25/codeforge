@@ -65,7 +65,9 @@ describe('authenticated historical recorded solve read',()=>{
     expect(store.$transaction).not.toHaveBeenCalled()
     for(const candidate of [null,{...publicProblem,ownerClubId:other},{...publicProblem,isPublic:false},{...publicProblem,status:'DRAFT'}]){
       task=candidate
-      expect((await read(app)).statusCode).toBe(404)
+      const denied=await read(app)
+      expect(denied.statusCode).toBe(404)
+      expect(denied.headers['cache-control']).toBe('private, no-store')
     }
     expect(store.practiceSolve.findUnique).not.toHaveBeenCalled()
   })
@@ -81,6 +83,7 @@ describe('authenticated historical recorded solve read',()=>{
       jobs=candidate?[candidate]:[]
       const res=await read(app)
       expect(res.statusCode).toBe(503)
+      expect(res.headers['cache-control']).toBe('private, no-store')
       expect(res.json().error.code).toBe('RECORDED_SOLVE_UNAVAILABLE')
       expect(res.body).not.toContain(jobId)
       expect(res.body).not.toContain(marker)
@@ -97,6 +100,7 @@ describe('authenticated historical recorded solve read',()=>{
     store.$transaction.mockRejectedValueOnce(new Error(marker))
     const response=await read(app)
     expect(response.statusCode).toBe(503)
+    expect(response.headers['cache-control']).toBe('private, no-store')
     expect(response.body).not.toContain(marker)
   })
 })
