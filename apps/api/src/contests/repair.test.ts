@@ -1584,15 +1584,24 @@ describe('P3-R2 — Practice scope isolation', () => {
     expect(res.json().error.code).toBe('JOB_NOT_FOUND')
   })
 
-  test('rejudgePracticeJob rejects non-practice jobs with "Only practice jobs can be rejudged via practice queue"', async () => {
-    await expect(
-      rejudgePracticeJob(testStore.prisma as any, {
-        id: contestJobId2,
-        actorId: staffId,
-        reason: 'Operational test reason for rejudge',
-        idempotencyKey: 'rej-scope-1',
-      })
-    ).rejects.toThrow(/Only practice jobs can be rejudged via practice queue/i)
+  test('rejudgePracticeJob hides non-practice, foreign and missing jobs without queue or audit writes', async () => {
+    const foreignJobId = '66666666-6666-4666-8666-666666666666'
+    testStore.practiceProblems.set('foreign-problem', {id:'foreign-problem',ownerClubId:'synthetic-club'})
+    testStore.practiceVersions.set('foreign-version', {id:'foreign-version',problemId:'foreign-problem'})
+    testStore.practiceJobs.set(foreignJobId, {
+      ...testStore.practiceJobs.get(practiceJobId1),id:foreignJobId,versionId:'foreign-version',
+    })
+    const beforeJobs = testStore.practiceJobs.size
+    const beforeAudit = testStore.auditLogs.length
+    for (const id of [contestJobId2,foreignJobId,'missing-fixture-job']) {
+      await expect(rejudgePracticeJob(testStore.prisma as any, {
+        id,actorId:staffId,reason:'Operational scope denial fixture',
+        idempotencyKey:'rej-scope-1',
+      })).rejects.toThrow(/^Practice job not found$/)
+    }
+    expect(testStore.practiceJobs.size).toBe(beforeJobs)
+    expect(testStore.auditLogs.length).toBe(beforeAudit)
+    expect(testStore.practiceJobs.get(practiceJobId1)?.state).toBe('TERMINAL')
   })
 
   test('POST /practice/staff/jobs/:id/rejudge route returns 404 JOB_NOT_FOUND for CONTEST job', async () => {
