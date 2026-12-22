@@ -257,4 +257,25 @@ Run at least 30 seconds away from midnight.
 
 Source syntax check passed with Node 24.24.0; negative name guard exited 1
 before importing Prisma using a deliberately incorrect test-only DSN.
-Actual PostgreSQL execution remains pending operator-side local verification.
+Actual local verification receipt (exact source commit
+`cd092498f58f2063063a263004b07fc4a413a88f`): all 11 Prisma migrations
+applied to the fresh disposable `codeforge_daily_writer_fixture` PostgreSQL
+16 database. With the pinned local dependency installation and generated
+client, the fixture was run from `apps/api` using the Node tsx loader
+(the CLI's IPC was unavailable in the sandbox):
+
+    CODEFORGE_DAILY_WRITER_FIXTURE=1 DATABASE_URL='<loopback-disposable-test-DSN>' node --import tsx src/practice/daily-bank/daily-writer-postgres-fixture.mjs
+
+Exit code **0**. Observed output:
+
+- PASS actual guard, parser/reference receipt and denied writer cases
+- PASS real post-insert expiry rollback
+- Expected Prisma transaction conflict/deadlock during simultaneous writers
+- PASS actual concurrent writers, exact immutable assignment and replay
+- PASS actual tombstone preserves assignment; no legacy writes
+- Daily writer PostgreSQL fixture passed; disposable synthetic rows retained
+
+The local disposable cluster was stopped after the run. This proves the
+guarded synthetic PostgreSQL transaction behavior, not actual judge execution,
+gVisor qualification, a production verifier, a public route or scheduler.
+UTC midnight transition remains a source-level synthetic clock test.
