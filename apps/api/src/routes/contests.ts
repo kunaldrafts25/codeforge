@@ -16,6 +16,7 @@ import { badRequest, conflict, forbidden, HttpError, notFound } from '../errors.
 import { executionAvailability, hash, canonical, publicPackage } from '../practice/package.js'
 import { computeManifestHash } from '../contests/manifest.js'
 import { assertContestVersionValidated } from '../contests/validation.js'
+import { legacyPublicContestListing } from '../clubs/authority.js'
 import {
   computeScoreboard,
   type ContestSubmissionEvent,
@@ -250,7 +251,7 @@ export const contestRoutes: FastifyPluginAsyncZod = async app => {
   // Public listing of contests
   app.get('/', async request => {
     const contests = await prisma.contest.findMany({
-      where: { isPublic: true },
+      where: legacyPublicContestListing(),
       orderBy: { startTime: 'desc' },
       include: {
         _count: { select: { participants: { where: { status: 'REGISTERED' } } } },

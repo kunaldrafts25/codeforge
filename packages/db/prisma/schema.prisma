@@ -71,6 +71,7 @@ model User {
   createdAt DateTime @default(now())
   updatedAt DateTime @updatedAt
 
+  clubMemberships  ClubMembership[]
   problems         Problem[]            @relation("ProblemAuthor")
   submissions      Submission[]
   participations   ContestParticipant[]
@@ -95,6 +96,61 @@ model User {
 
   @@index([rating(sort: Desc)])
   @@index([aptitudeScaled(sort: Desc)])
+}
+
+// ─── Club authority foundation (not activated by legacy APIs) ─────────────
+// Ownership is explicit. Existing User.organization values are never authorization.
+enum ClubStatus {
+  DISABLED
+  ACTIVE
+  ARCHIVED
+}
+
+enum ClubMembershipRole {
+  OWNER
+  ORGANIZER
+  SETTER
+  REVIEWER
+  MODERATOR
+  PARTICIPANT
+}
+
+enum ClubMembershipState {
+  INVITED
+  ACTIVE
+  REVOKED
+}
+
+model Club {
+  id        String     @id @default(uuid())
+  slug      String     @unique
+  name      String
+  status    ClubStatus @default(DISABLED)
+  createdAt DateTime   @default(now())
+  updatedAt DateTime   @default(now()) @updatedAt
+
+  memberships ClubMembership[]
+  contests    Contest[]
+  problems    Problem[]
+  quizTests   QuizTest[]
+  quizQuestions QuizQuestion[]
+}
+
+model ClubMembership {
+  clubId    String
+  club      Club                @relation(fields: [clubId], references: [id], onDelete: Restrict, onUpdate: Restrict)
+  userId    String
+  user      User                @relation(fields: [userId], references: [id], onDelete: Restrict, onUpdate: Restrict)
+  role      ClubMembershipRole
+  state     ClubMembershipState @default(INVITED)
+  invitedAt DateTime            @default(now())
+  joinedAt  DateTime?
+  revokedAt DateTime?
+  updatedAt DateTime            @default(now()) @updatedAt
+
+  @@id([clubId, userId])
+  @@index([userId, state])
+  @@index([clubId, state, role])
 }
 
 model UserSession {
@@ -245,6 +301,9 @@ model Problem {
   likes            Int   @default(0)
   dislikes         Int   @default(0)
 
+  ownerClubId String?
+  ownerClub   Club? @relation(fields: [ownerClubId], references: [id], onDelete: Restrict, onUpdate: Restrict)
+
   authorId       String
   author         User     @relation("ProblemAuthor", fields: [authorId], references: [id])
   coordinatorIds String[] @default([])
@@ -267,6 +326,7 @@ model Problem {
   practiceSolves     PracticeSolve[]
   contestSubmissions ContestSubmission[]
 
+  @@index([ownerClubId])
   @@index([status, isPublic])
   @@index([rating])
   @@index([difficultyBand])
@@ -376,6 +436,9 @@ model Contest {
   activeManifestId     String?
   activeManifest       ContestManifest? @relation("ActiveContestManifest", fields: [activeManifestId], references: [id])
 
+  ownerClubId String?
+  ownerClub   Club? @relation(fields: [ownerClubId], references: [id], onDelete: Restrict, onUpdate: Restrict)
+
   createdAt DateTime @default(now())
   updatedAt DateTime @updatedAt
 
@@ -391,6 +454,7 @@ model Contest {
   disputes            ContestDispute[]
   settlementJobs      ContestSettlementJob[]
 
+  @@index([ownerClubId])
   @@index([status, startTime])
 }
 
@@ -825,6 +889,9 @@ model QuizQuestion {
   irtB Float?
   irtC Float?
 
+  ownerClubId String?
+  ownerClub   Club? @relation(fields: [ownerClubId], references: [id], onDelete: Restrict, onUpdate: Restrict)
+
   status     QuestionStatus @default(DRAFT)
   authorId   String
   reviewerId String?
@@ -834,6 +901,7 @@ model QuizQuestion {
   responses QuizResponse[]
   testItems QuizTestItem[]
 
+  @@index([ownerClubId])
   @@index([status, topic])
   @@index([difficultyBand])
 }
@@ -862,8 +930,13 @@ model QuizTest {
   withdrawalReason    String?
   createdAt           DateTime @default(now())
 
+  ownerClubId String?
+  ownerClub   Club? @relation(fields: [ownerClubId], references: [id], onDelete: Restrict, onUpdate: Restrict)
+
   attempts QuizAttempt[]
   items    QuizTestItem[]
+
+  @@index([ownerClubId])
 }
 
 model QuizTestItem {
