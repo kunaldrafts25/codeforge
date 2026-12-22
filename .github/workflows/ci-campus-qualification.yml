@@ -1,8 +1,7 @@
 # One reviewed branch-only public-repository qualification. No user secrets,
 # artifact/cache storage, manual dispatch, PR jobs, deployment or publishing.
-# Stage 12: normal checks after test-only scope-denial assertion correction.
-# Prior actual DB/legacy/full Phase3 success is recorded in
-# docs/GLOBAL_STAFF_SCOPE_QUALIFICATION.md; integration fixtures remain intact.
+# Stage 13: qualify normal checks and exact future main Gitleaks scanner while
+# retaining prior real isolated Phase3/legacy and capacity/restore evidence.
 name: Campus test-only qualification
 on:
   push:
@@ -13,7 +12,7 @@ permissions:
   contents: read
 
 concurrency:
-  group: campus-global-scope-normal-qualification
+  group: campus-main-ci-consolidation
   cancel-in-progress: false
 
 env:
@@ -22,6 +21,7 @@ env:
   JWT_SECRET: '0000000000000000000000000000000000000000000000000000000000000000'
   JWT_REFRESH_SECRET: '1111111111111111111111111111111111111111111111111111111111111111'
   CSRF_SECRET: 'aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa'
+  TURBO_TELEMETRY_DISABLED: '1'
   FORGE_PRACTICE_ENABLED: '0'
   EMAIL_PROVIDER: sandbox
   MAIL_SANDBOX_URL: http://127.0.0.1:8025
@@ -105,3 +105,33 @@ jobs:
       - run: pnpm install --frozen-lockfile
       - run: pnpm --filter @codeforge/db db:generate
       - run: pnpm build
+
+  gitleaks:
+    if: ${{ github.event_name == 'push' && github.repository == 'kunaldrafts25/codeforge' && github.ref == 'refs/heads/develop/codeforge-campus' }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+      - name: Redacted Gitleaks scan of candidate and current main ancestry
+        shell: bash
+        run: |
+          set -euo pipefail
+          umask 077
+          git show-ref --verify --quiet refs/remotes/origin/main
+          tool_dir="$(mktemp -d "$RUNNER_TEMP/codeforge-gitleaks.XXXXXXXX")"
+          cleanup() {
+            if [[ "$tool_dir" == "$RUNNER_TEMP"/codeforge-gitleaks.* ]]; then
+              rm -rf -- "$tool_dir"
+            fi
+          }
+          trap cleanup EXIT
+          archive="$tool_dir/gitleaks.tar.gz"
+          curl --fail --silent --show-error --location --proto '=https' --proto-redir '=https' --max-time 120 \
+            --output "$archive" https://github.com/gitleaks/gitleaks/releases/download/v8.30.1/gitleaks_8.30.1_linux_x64.tar.gz
+          # Pinned official release asset digest, not a mutable checksum fetch.
+          printf '%s  %s\n' '551f6fc83ea457d62a0d98237cbad105af8d557003051f41f3e7ca7b3f2470eb' "$archive" | sha256sum --check --status
+          tar --extract --gzip --file "$archive" --directory "$tool_dir" --no-same-owner --no-same-permissions gitleaks
+          "$tool_dir/gitleaks" git --no-banner --redact=100 --config .gitleaks.toml --exit-code 1 --log-opts 'HEAD origin/main' .
