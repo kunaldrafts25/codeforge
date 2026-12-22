@@ -1,4 +1,5 @@
-import { expect, test, type Page } from '@playwright/test'
+/* eslint-disable no-console -- Fixed synthetic acceptance status and bounded throttle diagnostics only. */
+import { expect, test, type Page, type Response } from '@playwright/test'
 import { randomBytes } from 'node:crypto'
 import { prisma } from '../../packages/db/src/index'
 import { hashPassword } from '../../apps/api/src/auth/password'
@@ -55,7 +56,7 @@ test('Phase 3 complete contest lifecycle: authoring, registration, real submissi
   })
 
   // Three distinct authenticated competitors
-  await prisma.user.upsert({
+  const comp1User = await prisma.user.upsert({
     where: { email: `p3-comp1-${fixture}@example.test` },
     update: { passwordHash: await hashPassword(compPassword) },
     create: {
@@ -71,7 +72,7 @@ test('Phase 3 complete contest lifecycle: authoring, registration, real submissi
     },
   })
 
-  await prisma.user.upsert({
+  const comp2User = await prisma.user.upsert({
     where: { email: `p3-comp2-${fixture}@example.test` },
     update: { passwordHash: await hashPassword(compPassword) },
     create: {
@@ -263,6 +264,96 @@ test('Phase 3 complete contest lifecycle: authoring, registration, real submissi
   }
   await selectStaffContest(adminPage)
 
+  // Fixture-only pacing for real, server-observed HTTP 429. All competitors
+  // share the runner IP; do not bypass server rate limits or retry capacity,
+  // account-lock, auth, CSRF or arbitrary failures. Use the same UI input.
+  async function safeErrorCode(response: Response) {
+    let body: unknown
+    try { body = await response.json() } catch { return 'HTTP_' + response.status() }
+    if (!body || typeof body !== 'object' || !('error' in body) ||
+        !body.error || typeof body.error !== 'object' || !('code' in body.error) ||
+        typeof body.error.code !== 'string' || !/^[A-Z][A-Z0-9_]{0,63}$/.test(body.error.code))
+      return 'HTTP_' + response.status()
+    return body.error.code
+  }
+
+  const fixtureContestId: string = createdContest.id
+  async function pacedContestAction(page: Page, kind: 'register' | 'submit', userId: string) {
+    const where = { contestId: fixtureContestId, userId }
+    const ledgerCounts = async () => ({
+      participants: await prisma.contestParticipant.count({ where }),
+      submissions: await prisma.contestSubmission.count({ where }),
+      jobs: await prisma.practiceJob.count({
+        where: { contestId: fixtureContestId, ownerId: userId, scope: 'CONTEST' },
+      }),
+    })
+    const before = await ledgerCounts()
+    if (kind === 'register') expect(before.participants).toBe(0)
+    else expect(before.participants).toBe(1)
+    const button = page.getByRole('button', { name: kind === 'register' ? 'Register for Contest' : 'Submit Code', exact: true })
+    const click = async () => {
+      const promise = page.waitForResponse(response => {
+        const url = new URL(response.url())
+        return url.origin === 'http://localhost:5000' &&
+          url.pathname === `/api/contests/${contestSlug}/${kind}` &&
+          response.request().method() === 'POST'
+      })
+      await button.click()
+      return promise
+    }
+    let response = await click()
+    const originalBody = response.request().postData()
+    let idempotencyKey: string | null = null
+    if (kind === 'submit') {
+      let body: unknown
+      try { body = JSON.parse(originalBody ?? '') } catch { throw new Error('Fixture submission request is not JSON') }
+      if (!body || typeof body !== 'object' || !('idempotencyKey' in body) ||
+          typeof body.idempotencyKey !== 'string' || !/^[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}$/.test(body.idempotencyKey))
+        throw new Error('Fixture submission requires an exact stable admission key')
+      idempotencyKey = body.idempotencyKey
+    }
+
+    if (response.status() === 429) {
+      const code = await safeErrorCode(response)
+      const retryAfter = response.headers()['retry-after'] ?? ''
+      // JUDGE_CAPACITY is an application admission decision, not an IP
+      // window. Never automatically retry it even if a header appears.
+      expect(['JUDGE_CAPACITY', 'ACCOUNT_LOCKED'].includes(code), `${kind} HTTP 429 (${code}) is not a fixture throttle retry`).toBe(false)
+      expect(/^(?:[1-9]|[1-5][0-9]|60)$/.test(retryAfter),
+        `${kind} HTTP 429 (${code}) requires explicit bounded Retry-After`).toBe(true)
+      // A rejected request must not have admitted any participant/submission/job.
+      expect(await ledgerCounts(), 'Throttled request must not mutate the fixture ledgers').toEqual(before)
+      if (idempotencyKey !== null)
+        expect(await prisma.contestSubmission.count({ where: { ...where, idempotencyKey } })).toBe(0)
+      console.log(JSON.stringify({ event: 'phase3.fixture_throttle', action: kind, status: 429,
+        code, seconds: Number(retryAfter), duplicateBeforeRetry: false }))
+      await page.waitForTimeout(Number(retryAfter) * 1000)
+      // Verify the scoped ledgers remain unchanged right before retry as well.
+      expect(await ledgerCounts(), 'No admission may appear during throttle wait').toEqual(before)
+      response = await click()
+      expect(response.request().postData() === originalBody, 'Retry must preserve identical request input/admission key').toBe(true)
+    }
+    const code = response.status() === 200 ? 'OK' : await safeErrorCode(response)
+    console.log(JSON.stringify({ event: 'phase3.fixture_action_status', action: kind, status: response.status(), code }))
+    expect(response.status(), `${kind} response: ${code}`).toBe(200)
+    const after = await ledgerCounts()
+    if (kind === 'register') {
+      expect(after).toEqual({ ...before, participants: before.participants + 1 })
+      expect((await prisma.contestParticipant.findUniqueOrThrow({
+        where: { contestId_userId: where }, select: { status: true },
+      })).status).toBe('REGISTERED')
+    } else {
+      expect(after).toEqual({ ...before, submissions: before.submissions + 1, jobs: before.jobs + 1 })
+      if (idempotencyKey === null) throw new Error('Missing fixture admission key')
+      const admitted = await prisma.contestSubmission.findUniqueOrThrow({
+        where: { contestId_userId_idempotencyKey: { ...where, idempotencyKey } }, select: { id: true },
+      })
+      const result = (await response.json()) as { id: string }
+      expect(result.id === admitted.id, 'Successful response must identify the single matching admission').toBe(true)
+    }
+    return response
+  }
+
   // Draft problem manifest: add Problem A
   await adminPage.getByPlaceholder('e.g. 1a2b3c4d-...').fill(realVersion.problemId)
   await adminPage.getByPlaceholder('e.g. 9z8y7x6w-...').fill(version.id)
@@ -385,29 +476,17 @@ test('Phase 3 complete contest lifecycle: authoring, registration, real submissi
   await contestCard.click()
   await expect(page1).toHaveURL(`http://localhost:3000/contests/${contestSlug}`)
   await expect(page1.getByText(contestTitle).first()).toBeVisible()
-  const regPromise1 = page1.waitForResponse(
-    r => r.url().includes('/register') && r.request().method() === 'POST'
-  )
-  await page1.getByRole('button', { name: 'Register for Contest' }).click()
-  expect((await regPromise1).status()).toBe(200)
+  await pacedContestAction(page1, 'register', comp1User.id)
   await expect(page1.getByText('Registered').first()).toBeVisible()
 
   // Competitor 2 registers
   await page2.goto(`http://localhost:3000/contests/${contestSlug}`)
-  const regPromise2 = page2.waitForResponse(
-    r => r.url().includes('/register') && r.request().method() === 'POST'
-  )
-  await page2.getByRole('button', { name: 'Register for Contest' }).click()
-  expect((await regPromise2).status()).toBe(200)
+  await pacedContestAction(page2, 'register', comp2User.id)
   await expect(page2.getByText('Registered').first()).toBeVisible()
 
   // Competitor 3 registers on mobile viewport
   await page3.goto(`http://localhost:3000/contests/${contestSlug}`)
-  const regPromise3 = page3.waitForResponse(
-    r => r.url().includes('/register') && r.request().method() === 'POST'
-  )
-  await page3.getByRole('button', { name: 'Register for Contest' }).click()
-  expect((await regPromise3).status()).toBe(200)
+  await pacedContestAction(page3, 'register', comp3User.id)
   await expect(page3.getByText('Registered').first()).toBeVisible()
   expect(
     await page3.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)
@@ -459,12 +538,7 @@ test('Phase 3 complete contest lifecycle: authoring, registration, real submissi
   // =========================================================================
 
   // Competitor 1: Submits correct solution -> ACCEPTED
-  const comp1SubPromise = page1.waitForResponse(
-    r => r.url().includes('/submit') && r.request().method() === 'POST'
-  )
-  await page1.getByRole('button', { name: 'Submit Code' }).click()
-  const comp1SubRes = await comp1SubPromise
-  expect(comp1SubRes.status()).toBe(200)
+  const comp1SubRes = await pacedContestAction(page1, 'submit', comp1User.id)
   const comp1SubData = (await comp1SubRes.json()) as { id: string }
   await waitForJudge(comp1SubData.id, 'ACCEPTED')
   await expect(page1.getByText('ACCEPTED').first()).toBeVisible({ timeout: 15000 })
@@ -476,24 +550,14 @@ test('Phase 3 complete contest lifecycle: authoring, registration, real submissi
   const codeArea2 = page2.locator('textarea').first()
   await codeArea2.fill('print(0)')
 
-  const comp2SubPromise1 = page2.waitForResponse(
-    r => r.url().includes('/submit') && r.request().method() === 'POST'
-  )
-  await page2.getByRole('button', { name: 'Submit Code' }).click()
-  const comp2SubRes1 = await comp2SubPromise1
-  expect(comp2SubRes1.status()).toBe(200)
+  const comp2SubRes1 = await pacedContestAction(page2, 'submit', comp2User.id)
   const comp2SubData1 = (await comp2SubRes1.json()) as { id: string }
   await waitForJudge(comp2SubData1.id, 'WRONG_ANSWER')
   await expect(page2.getByText('WRONG_ANSWER').first()).toBeVisible({ timeout: 15000 })
 
   // Competitor 2 fixes code and submits correct solution -> ACCEPTED (attempt 2)
   await codeArea2.fill('a,b=map(int,input().split());print(a+b)')
-  const comp2SubPromise2 = page2.waitForResponse(
-    r => r.url().includes('/submit') && r.request().method() === 'POST'
-  )
-  await page2.getByRole('button', { name: 'Submit Code' }).click()
-  const comp2SubRes2 = await comp2SubPromise2
-  expect(comp2SubRes2.status()).toBe(200)
+  const comp2SubRes2 = await pacedContestAction(page2, 'submit', comp2User.id)
   const comp2SubData2 = (await comp2SubRes2.json()) as { id: string }
   await waitForJudge(comp2SubData2.id, 'ACCEPTED')
   await expect(page2.getByText('ACCEPTED').first()).toBeVisible({ timeout: 15000 })
@@ -505,12 +569,7 @@ test('Phase 3 complete contest lifecycle: authoring, registration, real submissi
   const codeArea3 = page3.locator('textarea').first()
   await codeArea3.fill('print(99)')
 
-  const comp3SubPromise = page3.waitForResponse(
-    r => r.url().includes('/submit') && r.request().method() === 'POST'
-  )
-  await page3.getByRole('button', { name: 'Submit Code' }).click()
-  const comp3SubRes = await comp3SubPromise
-  expect(comp3SubRes.status()).toBe(200)
+  const comp3SubRes = await pacedContestAction(page3, 'submit', comp3User.id)
   const comp3SubData = (await comp3SubRes.json()) as { id: string }
   await waitForJudge(comp3SubData.id, 'WRONG_ANSWER')
   await expect(page3.getByText('WRONG_ANSWER').first()).toBeVisible({ timeout: 15000 })
@@ -550,12 +609,7 @@ test('Phase 3 complete contest lifecycle: authoring, registration, real submissi
   // Competitor 3 submits correct code during freeze window
   await page3.getByRole('button', { name: /Problems/i }).click()
   await codeArea3.fill('a,b=map(int,input().split());print(a+b)')
-  const comp3FreezeSubPromise = page3.waitForResponse(
-    r => r.url().includes('/submit') && r.request().method() === 'POST'
-  )
-  await page3.getByRole('button', { name: 'Submit Code' }).click()
-  const comp3FreezeSubRes = await comp3FreezeSubPromise
-  expect(comp3FreezeSubRes.status()).toBe(200)
+  const comp3FreezeSubRes = await pacedContestAction(page3, 'submit', comp3User.id)
   const comp3FreezeData = (await comp3FreezeSubRes.json()) as { id: string }
   await waitForJudge(comp3FreezeData.id, 'ACCEPTED')
 

@@ -40,18 +40,25 @@ pnpm --filter @codeforge/db db:generate
 pnpm --filter @codeforge/db db:migrate:deploy
 pnpm --filter @codeforge/db db:seed
 pnpm --filter @codeforge/api exec tsx scripts/verify-phase3-judge.ts
+# The API acceptance driver has stopped its disposable workers and verified
+# the real 100-submission fixture. Restore this exact persisted dataset before
+# the independent browser journey adds unrelated records.
+before="$("${compose[@]}" exec -T postgres psql -U phase2 -d "$database" -At -v ON_ERROR_STOP=1 < scripts/phase3-restore-fingerprint.sql)"
+"${compose[@]}" exec -T postgres pg_dump -U phase2 -d "$database" -Fc --no-owner --no-privileges -f /tmp/real-p3-judge.dump
+"${compose[@]}" exec -T postgres createdb -U phase2 "${database}_restore"
+"${compose[@]}" exec -T postgres pg_restore -U phase2 -d "${database}_restore" --no-owner --no-privileges --exit-on-error /tmp/real-p3-judge.dump
+after="$("${compose[@]}" exec -T postgres psql -U phase2 -d "${database}_restore" -At -v ON_ERROR_STOP=1 < scripts/phase3-restore-fingerprint.sql)"
+[[ "$before" == "$after" ]] || { echo 'Real judge API fixture restore mismatch' >&2; exit 1; }
+printf '%s\n' "$before"
+"${compose[@]}" exec -T postgres sha256sum /tmp/real-p3-judge.dump
+echo 'PASS: Gate P3 real judge API, 100 worker submissions, and logical restore fingerprint match before browser.'
+# Browser acceptance remains mandatory and uses the original disposable DB;
+# no claim of restoring the additional browser records created below.
+echo 'START: full Phase 3 actual contest browser journey'
 export NODE_ENV=development
 node --import ./apps/judge-worker/node_modules/tsx/dist/loader.mjs apps/judge-worker/src/service.ts > /tmp/codeforge-real-p3-worker.log 2>&1 &
 worker_pid=$!
 PLAYWRIGHT_TEST_MATCH='**/phase3.spec.ts' pnpm exec playwright test tests/e2e/phase3.spec.ts
-kill "$worker_pid"; wait "$worker_pid" || true; worker_pid='' 
-"${compose[@]}" exec -T postgres pg_dump -U phase2 -d "$database" -Fc --no-owner --no-privileges -f /tmp/real-p3-judge.dump
-"${compose[@]}" exec -T postgres createdb -U phase2 "${database}_restore"
-"${compose[@]}" exec -T postgres pg_restore -U phase2 -d "${database}_restore" --no-owner --no-privileges --exit-on-error /tmp/real-p3-judge.dump
-before="$("${compose[@]}" exec -T postgres psql -U phase2 -d "$database" -At -v ON_ERROR_STOP=1 < scripts/phase3-restore-fingerprint.sql)"
-after="$("${compose[@]}" exec -T postgres psql -U phase2 -d "${database}_restore" -At -v ON_ERROR_STOP=1 < scripts/phase3-restore-fingerprint.sql)"
-[[ "$before" == "$after" ]] || { echo 'Real judge restore mismatch' >&2; exit 1; }
-printf '%s\n' "$before"
-"${compose[@]}" exec -T postgres sha256sum /tmp/real-p3-judge.dump
-echo 'PASS: Gate P3 real judge execution, 100 worker submissions, and restore fingerprint match.'
+kill "$worker_pid"; wait "$worker_pid" || true; worker_pid=''
+echo 'PASS: full Phase 3 API, exact 100-worker-submission API restore, and actual contest browser journey.'
 
