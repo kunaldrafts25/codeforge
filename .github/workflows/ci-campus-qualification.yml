@@ -1,7 +1,7 @@
 # One reviewed branch-only public-repository qualification. No user secrets,
 # artifact/cache storage, manual dispatch, PR jobs, deployment or publishing.
-# Stage 14: scanner-only metadata diagnostic after an actual redacted scan
-# found historical patterns. Normal four already passed on identical source.
+# Stage 14: scanner-only hashed-location diagnostic after a redacted scan
+# found historical patterns. Never advertise potential credential locations.
 name: Campus test-only qualification
 on:
   push:
@@ -72,10 +72,13 @@ jobs:
           # Never print Match, Secret, Entropy, Fingerprint, Links, raw JSON, or
           # scanner verbose output. This report is local to the temporary runner
           # directory only and removed by the EXIT trap. Output allowlisted
-          # metadata with strict schema and size bounds.
+          # rule classification and location hash; never path/commit/line.
+          # Strict schema and size bounds before hashing.
           python3 - "$report" <<'PY'
+          import hashlib
           import json
           import re
+          from collections import Counter
           import sys
           from pathlib import PurePosixPath
 
@@ -108,12 +111,14 @@ jobs:
                       or not isinstance(commit, str) or not re.fullmatch(r"[a-f0-9]{40}", commit)
                       or type(line) is not int or not 1 <= line <= 10_000_000):
                       raise ValueError()
-                  rows.append({"rule_id": rule, "repository_path": path,
-                               "commit_sha": commit, "line": line,
-                               "classification": RULES[rule]})
+                  location = json.dumps([path, commit, line], separators=(",", ":"), ensure_ascii=True)
+                  rows.append({"rule_id": rule, "classification": RULES[rule],
+                               "location_sha256": hashlib.sha256(location.encode("utf-8")).hexdigest()})
+              counts = Counter(row["classification"] for row in rows)
               for row in rows:
                   print(json.dumps(row, sort_keys=True))
-              print("Finding pattern metadata only; credential validity not established.")
+              print(json.dumps({"findings_count": len(rows), "classification_counts": dict(counts)}, sort_keys=True))
+              print("Finding pattern classes and hashed locations only; credential validity not established.")
           except (OSError, ValueError, TypeError, UnicodeError):
               print("Invalid or non-allowlisted scanner report; no raw details emitted.")
               raise SystemExit(1) from None
