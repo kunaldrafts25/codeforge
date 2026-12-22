@@ -1,4 +1,7 @@
 import Fastify from 'fastify'
+import pino from 'pino'
+import { type ZodTypeProvider, serializerCompiler, validatorCompiler } from 'fastify-type-provider-zod'
+import { z } from 'zod'
 import { createServer } from 'node:net'
 import { Server as SocketServer } from 'socket.io'
 import { test } from 'vitest'
@@ -37,10 +40,15 @@ test('old ordering cannot register a hook after Fastify ready', async () => {
   }
 })
 
-test('actual Fastify lifecycle starts once after binding and closes resources once', async () => {
-  const app = Fastify()
+test('actual typed Fastify lifecycle starts once after binding and closes resources once', async () => {
+  // Mirror the production HTTP app's concrete logger and provider generics.
+  const app = Fastify({ loggerInstance: pino({ level: 'silent' }) })
+    .withTypeProvider<ZodTypeProvider>()
+  app.setValidatorCompiler(validatorCompiler)
+  app.setSerializerCompiler(serializerCompiler)
   const events: string[] = []
-  await app.register(async instance => { instance.get('/health', async () => ({ ok: true })) })
+  app.get('/health', { schema: { response: { 200: z.object({ ok: z.literal(true) }) } } },
+    async () => ({ ok: true as const }))
   const dependencies = {
     attachSockets: () => {
       check(!app.server.listening)

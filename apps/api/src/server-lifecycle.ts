@@ -1,4 +1,12 @@
-import type { FastifyInstance, FastifyListenOptions } from 'fastify'
+import type {
+  FastifyBaseLogger,
+  FastifyInstance,
+  FastifyListenOptions,
+  FastifyTypeProvider,
+  RawReplyDefaultExpression,
+  RawRequestDefaultExpression,
+  RawServerDefault,
+} from 'fastify'
 
 type Stop = () => void | Promise<void>
 
@@ -8,15 +16,24 @@ export interface ServerLifecycleDependencies {
   reportCleanupError: (error: unknown) => void
 }
 
-const started = new WeakSet<FastifyInstance>()
+const started = new WeakSet<object>()
 
 /**
  * Install shutdown hooks before Fastify boots. Attach sockets before binding
  * HTTP, but start the settlement timer only after a successful listen.
  * Each app instance is single-start, including failed/closed instances.
  */
-export async function startServerLifecycle(
-  app: FastifyInstance,
+export async function startServerLifecycle<
+  Logger extends FastifyBaseLogger,
+  Provider extends FastifyTypeProvider,
+>(
+  app: FastifyInstance<
+    RawServerDefault,
+    RawRequestDefaultExpression<RawServerDefault>,
+    RawReplyDefaultExpression<RawServerDefault>,
+    Logger,
+    Provider
+  >,
   options: FastifyListenOptions,
   dependencies: ServerLifecycleDependencies
 ): Promise<string> {
