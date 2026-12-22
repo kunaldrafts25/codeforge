@@ -59,3 +59,42 @@ without changing action deadlines, auth requirements or server rate limits.
 Bash syntax passed; reordered restore and legacy-browser results remain
 pending the authorized test-only run. No launch or production approval
 is implied.
+
+
+## Actual restore receipt and distinct legacy diagnosis
+
+Exact restore-first source commit `3c84b798c29d91a3235587502ca63c2d3c431c35`,
+Actions run 51091073164: all 11 migrations and actual live-worker browser
+passed. There was 1 accepted reference-validation receipt and 1 accepted
+submission receipt. All 48 deterministic SHA-256 table fingerprints matched
+after actual logical dump/restore. The dump SHA-256 was
+`66440a2664ad1627060ce9bc068fb3960eb5568babaf7d209595f321ccf7f56b`.
+Club/ClubMembership/DailyChallenge/DailyPracticeAssignment/Withdrawal were
+empty fixture tables and matched; PracticeJob had 5 rows, PracticeSolve
+had 1 and migration ledger had 11. This is representative actual restore,
+not the exact prior 1000-job capacity database or a nonempty club/daily
+lifecycle restore.
+
+The same run passed disabled-practice browser regression but Phase 1 timed
+out after its replacement-login-begin milestone, with no captured exact
+login POST result. A 360-second case budget did not establish the cause.
+The next fixture therefore uses bounded 20-second navigation/action/response
+diagnostics, and logs only exact loopback CSRF/login/me method, path and
+status milestones, not credentials or payloads. An observed POST 429 can
+still retry once only with explicit bounded Retry-After; account lock,
+409, CSRF/auth failures and missing POST do not automatically retry.
+
+Run the separate **legacy-only** browser fixture on a fresh disposable
+loopback PostgreSQL project with the full 11-migration schema, original seed
+and execution disabled throughout:
+
+    CODEFORGE_PHASE1_LEGACY_BROWSER_FIXTURE=1 bash scripts/verify-phase1-legacy-browser.sh
+
+Use pinned dependencies and Playwright Chromium. It creates its own random
+test database, local synthetic credentials and mail sink configuration and
+cleans only its own compose project/temp blobs. It requires exactly 11
+completed migrations and zero runtime/practice job rows before and after
+the one Phase 1 test. No judge setup, capacity rerun, restore, artifact
+upload, external messaging or production credentials. The previously
+observed worker, capacity and restore receipts remain separate; legacy
+browser remains unresolved pending actual run.
