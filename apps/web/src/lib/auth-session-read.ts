@@ -45,16 +45,31 @@ export function createSessionReadGate() {
   // Explicit credential mutations are serialized in invocation order, so
   // overlapping login/logout cannot apply a stale read across cookie writes.
   let mutations = Promise.resolve()
-  function mutate(task: () => Promise<void>, after?: () => Promise<void>) {
+  function mutate(task: () => Promise<void>, after?: (succeeded: boolean) => Promise<void>) {
     const run = mutations.then(async () => {
       if (!mounted) return
       mutating = true
       invalidate()
-      try { await task() } finally {
+      let succeeded = false
+      let failure: unknown
+      try {
+        await task()
+        succeeded = true
+      } catch (error) {
+        failure = error
+      } finally {
         invalidate()
         mutating = false
       }
-      if (mounted && after) await after()
+      // Bootstrap may have been invalidated before its readiness flags were
+      // committed. Always settle the current mounted session, even on failed
+      // mutation; never replace or swallow its original credential error.
+      if (mounted && after) {
+        try { await after(succeeded) } catch (error) {
+          if (succeeded) throw error
+        }
+      }
+      if (!succeeded) throw failure
     })
     mutations = run.catch(() => undefined)
     return run

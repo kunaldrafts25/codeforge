@@ -57,26 +57,30 @@ export function AuthProvider({ children }: { children: ReactNode }) {
 
   const refresh = useCallback(() => sessionGate.read(readUser), [sessionGate, readUser])
 
+  // Complete readiness in the same current guarded read, whether the initial
+  // bootstrap ran to completion or a credential operation superseded it.
+  // A logout never rehydrates the previous session from /auth/me.
+  const settleBootstrap = useCallback((readIdentity = true) => sessionGate.read(async read => {
+    if (!readIdentity && read.current()) setUser(null)
+    const ready = await bootstrapCsrf()
+    if (!read.current()) return
+    if (readIdentity) await readUser(read)
+    if (read.current()) {
+      setCsrfReady(ready)
+      setLoading(false)
+    }
+  }), [sessionGate, readUser])
+
   useEffect(() => {
     const dispose = sessionGate.mount()
-    // One bootstrap including CSRF and session observation, not a cached user.
-    // Strict-mode replay joins the pending request instead of issuing another.
-    void sessionGate.read(async read => {
-      const ready = await bootstrapCsrf()
-      if (!read.current()) return
-      await readUser(read)
-      if (read.current()) {
-        setCsrfReady(ready)
-        setLoading(false)
-      }
-    })
+    void settleBootstrap()
     return dispose
-  }, [sessionGate, readUser])
+  }, [sessionGate, settleBootstrap])
 
   const login = (email: string, password: string) => sessionGate.mutate(async () => {
     await bootstrapCsrf()
     await api.post('/auth/login', { email, password })
-  }, refresh)
+  }, () => settleBootstrap())
 
   const register = async (email: string, username: string, password: string) => {
     await bootstrapCsrf()
@@ -86,8 +90,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
 
   const logout = () => sessionGate.mutate(async () => {
     await api.post('/auth/logout').catch(() => undefined)
-    setUser(null)
-  })
+  }, () => settleBootstrap(false))
 
   return (
     <AuthContext.Provider value={{ user, loading, csrfReady, refresh, login, register, logout }}>

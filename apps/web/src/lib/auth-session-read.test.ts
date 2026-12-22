@@ -49,4 +49,39 @@ describe('AuthProvider request lifecycle',()=>{
     expect(applied).toBe(true)
     release()
   })
+  it('settles current readiness after a credential operation supersedes initial bootstrap',async()=>{
+    const gate=createSessionReadGate(),initial=deferred()
+    const dispose=gate.mount()
+    let loading=true, csrfReady=false, identity='none'
+    const bootstrap=gate.read(async read=>{
+      await initial.promise
+      if(read.current()){loading=false;csrfReady=true;identity='old'}
+    })
+    await tick()
+    await gate.mutate(async()=>{},()=>gate.read(async read=>{
+      if(read.current()){loading=false;csrfReady=true;identity='new'}
+    }))
+    initial.resolve();await bootstrap
+    expect({loading,csrfReady,identity}).toEqual({loading:false,csrfReady:true,identity:'new'})
+    dispose()
+  })
+  it('settles readiness after failed login without hiding its original rejection',async()=>{
+    const gate=createSessionReadGate(),initial=deferred()
+    const dispose=gate.mount()
+    let loading=true, csrfReady=false, staleApplied=false
+    const bootstrap=gate.read(async read=>{await initial.promise;staleApplied=read.current()})
+    await tick()
+    const original=new Error('credential rejected')
+    await expect(gate.mutate(async()=>{throw original},succeeded=>{
+      expect(succeeded).toBe(false)
+      return gate.read(async read=>{
+        if(read.current()){loading=false;csrfReady=false}
+      })
+    })).rejects.toBe(original)
+    initial.resolve();await bootstrap
+    expect({loading,csrfReady,staleApplied}).toEqual({loading:false,csrfReady:false,staleApplied:false})
+    await expect(gate.mutate(async()=>{throw original},async()=>{throw Error('settle failed')})).rejects.toBe(original)
+    dispose()
+  })
+
 })
