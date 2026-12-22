@@ -1,9 +1,9 @@
 # One reviewed branch-only public-repository qualification. No user secrets,
 # artifact/cache storage, manual dispatch, PR jobs, deployment or publishing.
-# Stage: guarded test-only identity admission prototype.
+# Focused fixture diagnostic; prior exact application normal qualification passed.
 # No actual campus fairness claim. Separate existing scanner lane is unchanged.
 # A successful run qualifies these tests only; not a release/security clearance.
-name: Campus shared atomic identity experiment
+name: Campus shared atomic restart diagnostic
 on:
   push:
     branches: ['develop/codeforge-campus']
@@ -13,7 +13,7 @@ permissions:
   contents: read
 
 concurrency:
-  group: campus-nat-shared
+  group: campus-nat-shared-restart-diagnostic
   cancel-in-progress: false
 
 env:
@@ -29,83 +29,6 @@ env:
   SENTRY_DSN: ''
 
 jobs:
-  lint:
-    if: ${{ github.event_name == 'push' && github.repository == 'kunaldrafts25/codeforge' && github.ref == 'refs/heads/develop/codeforge-campus' }}
-    runs-on: ubuntu-24.04
-    timeout-minutes: 30
-    steps:
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
-        with:
-          persist-credentials: false
-      - uses: pnpm/action-setup@b906affcce14559ad1aafd4ab0e942779e9f58b1 # v4
-        with:
-          version: '9.0.0'
-          run_install: false
-      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
-        with:
-          node-version: '20'
-      - run: pnpm install --frozen-lockfile
-      - run: pnpm --filter @codeforge/db db:generate
-      - run: pnpm lint
-
-  typecheck:
-    if: ${{ github.event_name == 'push' && github.repository == 'kunaldrafts25/codeforge' && github.ref == 'refs/heads/develop/codeforge-campus' }}
-    runs-on: ubuntu-24.04
-    timeout-minutes: 30
-    steps:
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
-        with:
-          persist-credentials: false
-      - uses: pnpm/action-setup@b906affcce14559ad1aafd4ab0e942779e9f58b1 # v4
-        with:
-          version: '9.0.0'
-          run_install: false
-      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
-        with:
-          node-version: '20'
-      - run: pnpm install --frozen-lockfile
-      - run: pnpm --filter @codeforge/db db:generate
-      - run: pnpm typecheck
-
-  test:
-    if: ${{ github.event_name == 'push' && github.repository == 'kunaldrafts25/codeforge' && github.ref == 'refs/heads/develop/codeforge-campus' }}
-    runs-on: ubuntu-24.04
-    timeout-minutes: 30
-    steps:
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
-        with:
-          persist-credentials: false
-      - uses: pnpm/action-setup@b906affcce14559ad1aafd4ab0e942779e9f58b1 # v4
-        with:
-          version: '9.0.0'
-          run_install: false
-      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
-        with:
-          node-version: '20'
-      - run: pnpm install --frozen-lockfile
-      - run: pnpm --filter @codeforge/db db:generate
-      - run: pnpm test
-
-  build:
-    if: ${{ github.event_name == 'push' && github.repository == 'kunaldrafts25/codeforge' && github.ref == 'refs/heads/develop/codeforge-campus' }}
-    runs-on: ubuntu-24.04
-    timeout-minutes: 30
-    needs: [lint, typecheck, test]
-    steps:
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
-        with:
-          persist-credentials: false
-      - uses: pnpm/action-setup@b906affcce14559ad1aafd4ab0e942779e9f58b1 # v4
-        with:
-          version: '9.0.0'
-          run_install: false
-      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
-        with:
-          node-version: '20'
-      - run: pnpm install --frozen-lockfile
-      - run: pnpm --filter @codeforge/db db:generate
-      - run: pnpm build
-
   nat-shared:
     if: ${{ github.event_name == 'push' && github.repository == 'kunaldrafts25/codeforge' && github.ref == 'refs/heads/develop/codeforge-campus' }}
     runs-on: ubuntu-24.04
