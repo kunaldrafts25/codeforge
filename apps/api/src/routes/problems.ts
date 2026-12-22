@@ -8,6 +8,7 @@ import {
   ProblemSlugParam,
 } from '@codeforge/shared'
 import { notFound } from '../errors.js'
+import { legacyPublicProblem } from '../clubs/authority.js'
 import { loadConfig } from '../config.js'
 import { readSample } from '../practice/sample-store.js'
 
@@ -31,7 +32,7 @@ export const problemRoutes: FastifyPluginAsyncZod = async app => {
       const { page, limit, difficulty, tag, search } = request.query
       const skip = (page - 1) * limit
 
-      const where: Prisma.ProblemWhereInput = { isPublic: true, status: 'PUBLISHED' }
+      const where: Prisma.ProblemWhereInput = legacyPublicProblem()
       if (difficulty !== 'all') where.difficultyBand = difficulty
       if (tag) where.tags = { has: tag }
       if (search) where.title = { contains: search, mode: 'insensitive' }
@@ -113,7 +114,7 @@ export const problemRoutes: FastifyPluginAsyncZod = async app => {
       const canPreview =
         request.user &&
         ['ADMIN', 'SUPER_ADMIN', 'PROBLEM_SETTER', 'REVIEWER'].includes(request.user.role)
-      if (!problem || ((!problem.isPublic || problem.status !== 'PUBLISHED') && !canPreview)) {
+      if (!problem || problem.ownerClubId !== null || ((!problem.isPublic || problem.status !== 'PUBLISHED') && !canPreview)) {
         throw notFound('PROBLEM_NOT_FOUND', 'Problem not found')
       }
 

@@ -85,7 +85,7 @@ export async function enqueueContestSubmission(
       where: { id: input.contestId },
       include: { activeManifest: true },
     })
-    if (!contest || !contest.isPublic) {
+    if (!contest || contest.ownerClubId !== null || !contest.isPublic) {
       throw new Error('Contest not found')
     }
     if (['DRAFT', 'CANCELLED'].includes(contest.status)) {
@@ -135,8 +135,9 @@ export async function enqueueContestSubmission(
 
     const version = await tx.practiceVersion.findUnique({
       where: { id: assigned.versionId },
+      include: { problem: { select: { ownerClubId: true } } },
     })
-    if (!version) {
+    if (!version || version.problem.ownerClubId !== null) {
       throw new Error('Assigned problem version not found')
     }
     if (version.packageHash !== assigned.packageHash) {

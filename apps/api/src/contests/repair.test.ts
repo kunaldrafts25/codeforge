@@ -89,13 +89,15 @@ function createTestStore() {
       findMany: async ({ where, orderBy, include }: RecordLike) => {
         let list = [...contests.values()]
         if (where?.isRated !== undefined) list = list.filter(c => c.isRated === where.isRated)
-        if (where?.status) list = list.filter(c => c.status === where.status)
+        if (typeof where?.status === 'string') list = list.filter(c => c.status === where.status)
+        if (where?.status?.not) list = list.filter(c => c.status !== where.status.not)
+        if (where?.ownerClubId === null) list = list.filter(c => c.ownerClubId === null)
         if (where?.isPublic !== undefined) list = list.filter(c => c.isPublic === where.isPublic)
         return list.map(c => hydrateContest(c, include))
       },
       create: async ({ data }: RecordLike) => {
         const id = data.id ?? `contest-${contests.size + 1}`
-        const c = { ...data, id }
+        const c = { ownerClubId: null, ...data, id }
         contests.set(id, c)
         return c
       },
@@ -175,9 +177,9 @@ function createTestStore() {
       },
     },
     practiceVersion: {
-      findUnique: async ({ where, select }: RecordLike) => {
+      findUnique: async ({ where, select, include }: RecordLike) => {
         const v = practiceVersions.get(where.id)
-        return v ?? null
+        return v && include?.problem ? { ...v, problem: { ownerClubId: null, ...practiceProblems.get(v.problemId) } } : v ?? null
       },
       findUniqueOrThrow: async ({ where, select }: RecordLike) => {
         const v = practiceVersions.get(where.id)
@@ -191,7 +193,7 @@ function createTestStore() {
           include?.problem
             ? {
                 ...v,
-                problem: practiceProblems.get(v.problemId) ?? { id: v.problemId, title: 'Prob' },
+                problem: { ownerClubId: null, id: v.problemId, title: 'Prob', ...practiceProblems.get(v.problemId) },
               }
             : v
         )
@@ -444,7 +446,14 @@ function createTestStore() {
       },
     },
     practiceJudgeRuntime: {
-      findFirst: async () => runtimes[0] ?? null,
+      findFirst: async () => {
+        const runtime = runtimes[0]
+        if (!runtime) return null
+        // Synthetic heartbeat on every mock read, so CPU scheduling cannot
+        // expire the test fixture while unrelated route assertions run.
+        const heartbeatAt = new Date()
+        return { ...runtime, heartbeatAt, expiresAt: new Date(heartbeatAt.getTime() + 45_000) }
+      },
     },
     auditLog: {
       create: async ({ data }: RecordLike) => {
@@ -579,15 +588,27 @@ vi.mock('@codeforge/db', async importOriginal => {
   }
 })
 
-// Enable runtime availability for draft/seal
+// Synthetic-only fixture for unrelated route-specific verdicts, aligned
+// with judge admission contract 38c44ee. Never a real worker certificate.
 process.env.FORGE_PRACTICE_ENABLED = '1'
-const executionPolicy = { type: 'gvisor', limits: { timeMs: 1000, memoryMb: 256 } }
+const executionPolicy = {
+  image: 'sha256:' + hash('synthetic fixture image'),
+  runtimeHash: '88a87d5d6d06160d4c144f51f95ec6dd6fe0fc6b02697eb877876683c5b57a91',
+  supervisorHash: '3d65a10fc142a500f3d01b91eec6234f4f85041e32914eac149995c68c829a29',
+  harnessHash: '0abe437751202203f2f11b0c700177830fa69d5d393506762d7272d5012b8bee',
+  checkerHash: 'e734506dc12395d3722314a7d5e12d3bae74b15f82279a3f0a9151a85ff0506b',
+  versions: 'g++ 12.2.0\nPython 3.11.2\njavac 17.0.20.1\nv22.20.0\n',
+  version: 'p2-resident-memory-heap-headroom-typed-checkers-names-2',
+}
+const fixtureHeartbeatAt = new Date()
 testStore.runtimes.push({
-  id: 'runtime-1',
+  id: 'worker_' + 'a'.repeat(32),
   policy: executionPolicy,
   policyHash: hash(canonical(executionPolicy)),
-  heartbeatAt: new Date(),
-  expiresAt: new Date(Date.now() + 86400000),
+  evidenceHash: hash('synthetic fixture evidence; not a verified runtime'),
+  verifiedAt: new Date(fixtureHeartbeatAt.getTime() - 1000),
+  heartbeatAt: fixtureHeartbeatAt,
+  expiresAt: new Date(fixtureHeartbeatAt.getTime() + 45_000),
 })
 
 import {
@@ -948,6 +969,7 @@ describe('Scoring — ICPC rules', () => {
     const publicResult = computeScoreboard(submissions, {
       startTime: start,
       freezeAt: freeze,
+      ownerClubId: null,
       isPublic: true,
       problemLabels: ['A', 'B'],
       participants: [
@@ -1068,7 +1090,8 @@ describe('P3-R1 & P3-R6 — Submission idempotency, post-deadline retries & conc
     const pastEnd = new Date(Date.now() - 1 * 3600000) // Ended 1 hour ago
     testStore.contests.set(contestEndedId, {
       id: contestEndedId,
-      status: 'ACTIVE',
+      status: 'ENDED',
+      ownerClubId: null,
       isPublic: true,
       startTime: pastStart,
       endTime: pastEnd,
@@ -1250,7 +1273,8 @@ describe('P3-R1 & P3-R6 — Submission idempotency, post-deadline retries & conc
     const liveContestId = '77777777-7777-4777-8777-777777777777'
     const liveContest = {
       id: liveContestId,
-      status: 'ACTIVE',
+      status: 'RUNNING',
+      ownerClubId: null,
       isPublic: true,
       startTime: new Date(Date.now() - 3600000),
       endTime: new Date(Date.now() + 3600000),
@@ -1304,7 +1328,8 @@ describe('P3-R1 & P3-R6 — Submission idempotency, post-deadline retries & conc
     const quotaContestId = '88888888-8888-4888-8888-888888888888'
     const liveContest = {
       id: quotaContestId,
-      status: 'ACTIVE',
+      status: 'RUNNING',
+      ownerClubId: null,
       isPublic: true,
       startTime: new Date(Date.now() - 3600000),
       endTime: new Date(Date.now() + 3600000),
@@ -1363,7 +1388,8 @@ describe('P3-R1 & P3-R6 — Submission idempotency, post-deadline retries & conc
     testStore.contests.set(regContestId, {
       id: regContestId,
       slug: 'capacity-contest',
-      status: 'ACTIVE',
+      status: 'SCHEDULED',
+      ownerClubId: null,
       isPublic: true,
       startTime: new Date(Date.now() + 7200000),
       endTime: new Date(Date.now() + 14400000),
@@ -2277,6 +2303,7 @@ describe('P3-R4 — Dependent rating replay & disqualified user handling', () =>
       slug: 'replay-contest',
       status: 'FINALIZED',
       isRated: true,
+      ownerClubId: null,
       isPublic: true,
       startTime: new Date('2026-10-10T10:00:00Z'),
       endTime: new Date('2026-10-10T15:00:00Z'),

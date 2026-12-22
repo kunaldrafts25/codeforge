@@ -3,6 +3,7 @@ import { z } from 'zod'
 import { prisma } from '@codeforge/db'
 import { UpdateMeBody, UsernameParam } from '@codeforge/shared'
 import { notFound } from '../errors.js'
+import { legacyPublicProblem } from '../clubs/authority.js'
 
 export const userRoutes: FastifyPluginAsyncZod = async app => {
   // Public profile by username. Email is NEVER exposed here.
@@ -128,7 +129,7 @@ export const userRoutes: FastifyPluginAsyncZod = async app => {
       if (!user) throw notFound('USER_NOT_FOUND', 'User not found')
 
       const submissions = await prisma.submission.findMany({
-        where: { userId: user.id },
+        where: { userId: user.id, problem: legacyPublicProblem() },
         orderBy: { submittedAt: 'desc' },
         take: 50,
         select: {

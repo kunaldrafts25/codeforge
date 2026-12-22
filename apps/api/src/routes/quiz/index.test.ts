@@ -8,6 +8,7 @@ const fixture = vi.hoisted(() => {
   const questionA = {
     id: '018f8148-2201-7630-9da3-055be4d71851',
     type: 'MCQ_SINGLE',
+    ownerClubId: null as string | null,
     status: 'DRAFT',
     authorId: 'author',
     stemMd: '2 + 2?',
@@ -23,6 +24,7 @@ const fixture = vi.hoisted(() => {
   const questionB = {
     id: '018f8148-2201-7630-9da3-055be4d71852',
     type: 'TRUE_FALSE',
+    ownerClubId: null as string | null,
     status: 'DRAFT',
     authorId: 'author',
     stemMd: '4 is even',
@@ -35,6 +37,7 @@ const fixture = vi.hoisted(() => {
     title: 'Sample',
     description: null,
     durationMinutes: 5,
+    ownerClubId: null as string | null,
     status: 'draft',
     isAdaptive: false,
     proctorLevel: 'off',
@@ -170,7 +173,11 @@ vi.mock('@codeforge/db', () => ({ prisma: fixture.prisma }))
 let app: ReturnType<typeof Fastify>
 beforeEach(async () => {
   fixture.test.status = 'draft'
-  for (const item of fixture.test.items) item.question.status = 'DRAFT'
+  fixture.test.ownerClubId = null
+  for (const item of fixture.test.items) {
+    item.question.status = 'DRAFT'
+    item.question.ownerClubId = null
+  }
   fixture.attempts.clear()
   fixture.responses.clear()
   app = Fastify()
@@ -339,5 +346,24 @@ describe('fixed objective quiz journey', () => {
     const result = await app.inject(`/quiz/attempts/${id}/result`)
     expect(result.statusCode).toBe(200)
     expect(result.json().rawScore).toBe(0)
+  })
+})
+
+describe('legacy public quiz privacy', () => {
+  it('hides published club tests and club-owned questions from listing, detail and admission', async () => {
+    fixture.test.status = 'published'
+    for (const item of fixture.test.items) item.question.status = 'LIVE'
+    expect((await app.inject('/quiz/tests')).json()).toHaveLength(1)
+    const assertHidden = async () => {
+      expect((await app.inject('/quiz/tests')).json()).toEqual([])
+      expect((await app.inject('/quiz/tests/sample-test')).statusCode).toBe(404)
+      expect((await app.inject({ method: 'POST', url: '/quiz/tests/sample-test/start' })).statusCode).toBe(404)
+      expect(fixture.attempts.size).toBe(0)
+    }
+    fixture.test.ownerClubId = 'club-fixture'
+    await assertHidden()
+    fixture.test.ownerClubId = null
+    fixture.test.items[0]!.question.ownerClubId = 'club-fixture'
+    await assertHidden()
   })
 })

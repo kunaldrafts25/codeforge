@@ -16,7 +16,7 @@ import { badRequest, conflict, forbidden, HttpError, notFound } from '../errors.
 import { executionAvailability, hash, canonical, publicPackage } from '../practice/package.js'
 import { computeManifestHash } from '../contests/manifest.js'
 import { assertContestVersionValidated } from '../contests/validation.js'
-import { legacyPublicContestListing } from '../clubs/authority.js'
+import { isLegacyPublicContest, legacyPublicContestListing } from '../clubs/authority.js'
 import {
   computeScoreboard,
   type ContestSubmissionEvent,
@@ -421,7 +421,7 @@ export const contestRoutes: FastifyPluginAsyncZod = async app => {
           _count: { select: { participants: { where: { status: 'REGISTERED' } } } },
         },
       })
-      if (!contest || !contest.isPublic) {
+      if (!contest || !isLegacyPublicContest(contest)) {
         throw notFound('CONTEST_NOT_FOUND', 'Contest not found')
       }
 
@@ -480,9 +480,11 @@ export const contestRoutes: FastifyPluginAsyncZod = async app => {
           // Fetch full problem packages
           const versionIds = manifestProblems.map(p => p.versionId)
           const versions = await prisma.practiceVersion.findMany({
-            where: { id: { in: versionIds } },
-            include: { problem: { select: { slug: true } } },
+            where: { id: { in: versionIds }, problem: { ownerClubId: null } },
+            include: { problem: { select: { slug: true, ownerClubId: true } } },
           })
+          if (versions.length !== versionIds.length || versions.some(v => v.problem.ownerClubId !== null))
+            throw notFound('CONTEST_NOT_FOUND', 'Contest not found')
           const versionMap = new Map(versions.map(v => [v.id, v]))
 
           // Fetch candidate's solves if authenticated
@@ -560,7 +562,7 @@ export const contestRoutes: FastifyPluginAsyncZod = async app => {
       const contest = await prisma.contest.findUnique({
         where: { slug: request.params.slug },
       })
-      if (!contest || !contest.isPublic) {
+      if (!contest || !isLegacyPublicContest(contest)) {
         throw notFound('CONTEST_NOT_FOUND', 'Contest not found')
       }
 
@@ -575,7 +577,7 @@ export const contestRoutes: FastifyPluginAsyncZod = async app => {
         const liveContest = await tx.contest.findUniqueOrThrow({ where: { id: contest.id } })
         const nowTx = new Date()
 
-        if (!liveContest.isPublic) throw notFound('CONTEST_NOT_FOUND', 'Contest not found')
+        if (!isLegacyPublicContest(liveContest)) throw notFound('CONTEST_NOT_FOUND', 'Contest not found')
 
         if (['DRAFT', 'CANCELLED'].includes(liveContest.status)) {
           throw conflict('CONTEST_NOT_ACTIVE', 'Contest is not open for registration')
@@ -701,7 +703,7 @@ export const contestRoutes: FastifyPluginAsyncZod = async app => {
       const contest = await prisma.contest.findUnique({
         where: { slug: request.params.slug },
       })
-      if (!contest || !contest.isPublic) {
+      if (!contest || !isLegacyPublicContest(contest)) {
         throw notFound('CONTEST_NOT_FOUND', 'Contest not found')
       }
 
@@ -710,6 +712,7 @@ export const contestRoutes: FastifyPluginAsyncZod = async app => {
         await tx.$executeRawUnsafe(`SELECT pg_advisory_xact_lock(${lockKey})`)
         const liveContest = await tx.contest.findUniqueOrThrow({ where: { id: contest.id } })
         const nowTx = new Date()
+        if (!isLegacyPublicContest(liveContest)) throw notFound('CONTEST_NOT_FOUND', 'Contest not found')
 
         if (liveContest.registrationClosesAt && nowTx >= liveContest.registrationClosesAt) {
           throw conflict(
@@ -764,7 +767,7 @@ export const contestRoutes: FastifyPluginAsyncZod = async app => {
         where: { slug: request.params.slug },
         include: { activeManifest: true },
       })
-      if (!contest || !contest.isPublic) {
+      if (!contest || !isLegacyPublicContest(contest)) {
         throw notFound('CONTEST_NOT_FOUND', 'Contest not found')
       }
 
@@ -868,7 +871,7 @@ export const contestRoutes: FastifyPluginAsyncZod = async app => {
       const contest = await prisma.contest.findUnique({
         where: { slug: request.params.slug },
       })
-      if (!contest || !contest.isPublic) {
+      if (!contest || !isLegacyPublicContest(contest)) {
         throw notFound('CONTEST_NOT_FOUND', 'Contest not found')
       }
 
@@ -927,7 +930,7 @@ export const contestRoutes: FastifyPluginAsyncZod = async app => {
           },
         },
       })
-      if (!contest || !contest.isPublic) {
+      if (!contest || !isLegacyPublicContest(contest)) {
         throw notFound('CONTEST_NOT_FOUND', 'Contest not found')
       }
 
@@ -1059,7 +1062,7 @@ export const contestRoutes: FastifyPluginAsyncZod = async app => {
       const contest = await prisma.contest.findUnique({
         where: { slug: request.params.slug },
       })
-      if (!contest || !contest.isPublic) {
+      if (!contest || !isLegacyPublicContest(contest)) {
         throw notFound('CONTEST_NOT_FOUND', 'Contest not found')
       }
 

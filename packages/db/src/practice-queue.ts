@@ -86,11 +86,12 @@ export async function enqueuePracticeJob(
     }
     const v = await tx.practiceVersion.findUnique({
       where: { id: input.versionId },
-      include: { problem: { select: { status: true, isPublic: true } } },
+      include: { problem: { select: { status: true, isPublic: true, ownerClubId: true } } },
     })
     if (
       !v ||
       v.withdrawnAt ||
+      v.problem.ownerClubId !== null ||
       (input.kind === 'VALIDATE'
         ? !['DRAFT', 'VALIDATED'].includes(v.status)
         : v.status !== 'PUBLISHED' || v.problem.status !== 'PUBLISHED' || !v.problem.isPublic)
