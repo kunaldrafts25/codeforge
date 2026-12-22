@@ -15,3 +15,17 @@ Experimental admission on exactly three GET contest route templates:
 Run only `CODEFORGE_NAT_FIXTURE=1 CODEFORGE_NAT_EXPERIMENT=1 bash scripts/verify-identity-nat.sh`. The test measures 20/100 same-peer and distinct control with actual DB sessions; expected 120/120, 300/300, 120/120, respectively. A noisy identity uses a second session and two peers: expected 25 more accepted detail reads, 80 group denials, 45 tentative denials, and an unrelated verified status succeeds. Anonymous invalid cookies with spoofed X-Forwarded-For hit existing IP100; a separate anonymous cohort must also reach coarse denial at attempt1001. Real revoked, expired, banned and invalid sessions denied, no missing-CSRF withdrawal or judge mutation. These are **expected fixture assertions** until the experiment run completes. A green normal suite and synthetic fixture cannot clear the historical security block, establish real campus-scale fairness or authorize numeric production quota changes.
 
 Next separate gate: implement approved shared atomic TTL budgets in an isolated real Redis/store fixture with fail-closed outage, partial-write/clock/restart and multi-instance tests; measure real concurrent mixed traffic, DB cost and p95, verify trust proxy deployment boundaries and CSRF/role/queue regressions. Do not ship until these results and release/security clearance exist.
+
+## Actual fixture receipt — 22 December 2026
+
+Exact candidate `6271bd85524f20036e4b662b2e143c5722fc9b1f`, [public test-only run 51120968374](https://github.com/kunaldrafts25/codeforge/actions/runs/51120968374): all five jobs green (lint, typecheck, test, build, and NAT experiment job 157866174865). Eleven migrations applied on fresh disposable PostgreSQL, fixture typechecked, no practice job or runtime and temporary container removed.
+
+| Cohort | Attempts | HTTP 200 | HTTP 429 | Per-account accepts | Actual accepted detail/status/standings | Sequential fixture elapsed |
+| --- | ---: | ---: | ---: | --- | --- | ---: |
+| 20 shared peer | 120 | 120 | 0 | 6 each | 40/40/40 | 793ms |
+| 100 shared peer | 300 | 300 | 0 | 3 each | 100/100/100 | 1802ms |
+| 20 distinct peers | 120 | 120 | 0 | 6 each | 40/40/40 | 704ms |
+
+Verified-shadow deltas were 120, 300 and 120 respectively. Noisy actor: 150 attempts across two sessions and two peers, 25 accepted, 80 group denials, 45 tentative denials; legitimate neighbor accepted. Invalid signed-cookie spoof attempt did not bypass anonymous IP100; separate 1001-attempt anonymous peer produced 900 ordinary throttles and one coarse throttle following first 100 unauthorized requests. Revoked, expired, banned and invalid sessions denied, missing CSRF denied, no participant or queue mutation. Actual fixture guard rejected production environment.
+
+Compare baseline run 51119735161: 100/120, 100/300 and 120/120 accepted. This is a real controlled result, not production fairness or p95. The full experiment performs two fresh DB auth lookups per admitted read (up to four session/user queries versus two), and elapsed time includes different numbers of successful responses. There is no meaningful equal-work performance comparison, no network/concurrent/load test, no shared-store test, no deployment or security clearance. Main release remains separately blocked.
