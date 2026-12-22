@@ -1,0 +1,143 @@
+# One reviewed branch-only public-repository qualification. No user secrets,
+# artifact/cache storage, manual dispatch, PR jobs, deployment or publishing.
+name: Campus test-only qualification
+on:
+  push:
+    branches: ['develop/codeforge-campus']
+    paths: ['.github/workflows/ci-campus-qualification.yml']
+
+permissions:
+  contents: read
+
+concurrency:
+  group: campus-test-only-qualification
+  cancel-in-progress: false
+
+env:
+  # Deliberate synthetic fixture-only defaults, not account or production credentials.
+  DATABASE_URL: postgresql://test:test@127.0.0.1:5432/test
+  JWT_SECRET: '0000000000000000000000000000000000000000000000000000000000000000'
+  JWT_REFRESH_SECRET: '1111111111111111111111111111111111111111111111111111111111111111'
+  CSRF_SECRET: 'aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa'
+  FORGE_PRACTICE_ENABLED: '0'
+  EMAIL_PROVIDER: sandbox
+  MAIL_SANDBOX_URL: http://127.0.0.1:8025
+  RESEND_API_KEY: ''
+  SENTRY_DSN: ''
+
+jobs:
+  lint:
+    if: ${{ github.event_name == 'push' && github.repository == 'kunaldrafts25/codeforge' && github.ref == 'refs/heads/develop/codeforge-campus' }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+      - uses: pnpm/action-setup@b906affcce14559ad1aafd4ab0e942779e9f58b1 # v4
+        with:
+          version: '9.0.0'
+          run_install: false
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+        with:
+          node-version: '20'
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm --filter @codeforge/db db:generate
+      - run: pnpm lint
+
+  typecheck:
+    if: ${{ github.event_name == 'push' && github.repository == 'kunaldrafts25/codeforge' && github.ref == 'refs/heads/develop/codeforge-campus' }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+      - uses: pnpm/action-setup@b906affcce14559ad1aafd4ab0e942779e9f58b1 # v4
+        with:
+          version: '9.0.0'
+          run_install: false
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+        with:
+          node-version: '20'
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm --filter @codeforge/db db:generate
+      - run: pnpm typecheck
+
+  test:
+    if: ${{ github.event_name == 'push' && github.repository == 'kunaldrafts25/codeforge' && github.ref == 'refs/heads/develop/codeforge-campus' }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+      - uses: pnpm/action-setup@b906affcce14559ad1aafd4ab0e942779e9f58b1 # v4
+        with:
+          version: '9.0.0'
+          run_install: false
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+        with:
+          node-version: '20'
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm --filter @codeforge/db db:generate
+      - run: pnpm test
+
+  build:
+    if: ${{ github.event_name == 'push' && github.repository == 'kunaldrafts25/codeforge' && github.ref == 'refs/heads/develop/codeforge-campus' }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    needs: [lint, typecheck, test]
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+      - uses: pnpm/action-setup@b906affcce14559ad1aafd4ab0e942779e9f58b1 # v4
+        with:
+          version: '9.0.0'
+          run_install: false
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+        with:
+          node-version: '20'
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm --filter @codeforge/db db:generate
+      - run: pnpm build
+
+  fixed-isolated-judge:
+    if: ${{ github.event_name == 'push' && github.repository == 'kunaldrafts25/codeforge' && github.ref == 'refs/heads/develop/codeforge-campus' }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+      - uses: pnpm/action-setup@b906affcce14559ad1aafd4ab0e942779e9f58b1 # v4
+        with:
+          version: '9.0.0'
+          run_install: false
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+        with:
+          node-version: '20'
+      - run: pnpm install --frozen-lockfile
+      - name: Existing fixed synthetic worker and isolation tests (not API/browser acceptance)
+        shell: bash
+        run: |
+          set -euo pipefail
+          unset FORGE_JUDGE_ENGINE FORGE_TOOLCHAIN_IMAGE
+          archive=''
+          cleanup() {
+            local engine="${FORGE_JUDGE_ENGINE:-}"
+            if [[ "$engine" =~ ^codeforge-p2-engine-[0-9a-f]{24}$ ]]; then
+              if [[ "$(docker inspect --format '{{index .Config.Labels "codeforge.disposable"}}' "$engine" 2>/dev/null || true)" == phase2-judge ]]; then
+                docker rm -fv "$engine" >/dev/null
+              fi
+            fi
+            if [[ "$archive" =~ ^/tmp/codeforge-toolchain-[A-Za-z0-9]+\.tar$ ]]; then
+              rm -f -- "$archive"
+            fi
+          }
+          trap cleanup EXIT
+          # The checked-in setup uses an isolated disposable privileged control
+          # plane only, not a host Docker bind or privileged candidate.
+          source scripts/setup-judge.sh
+          pnpm --filter @codeforge/judge-worker integration
