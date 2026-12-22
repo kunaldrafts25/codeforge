@@ -1,9 +1,9 @@
 # One reviewed branch-only public-repository qualification. No user secrets,
 # artifact/cache storage, manual dispatch, PR jobs, deployment or publishing.
-# Stage: student aptitude outcome correctness, API fixture and visible label tests.
+# Stage: private history request scope and synthetic browser behavior.
 # No actual campus fairness claim. Separate existing scanner lane is unchanged.
 # A successful run qualifies these tests only; not a release/security clearance.
-name: Campus student feedback test-only qualification
+name: Campus private history test-only qualification
 on:
   push:
     branches: ['develop/codeforge-campus']
@@ -13,7 +13,7 @@ permissions:
   contents: read
 
 concurrency:
-  group: campus-student-feedback-normal-qualification
+  group: campus-private-history-normal-qualification
   cancel-in-progress: false
 
 env:
@@ -105,3 +105,26 @@ jobs:
       - run: pnpm install --frozen-lockfile
       - run: pnpm --filter @codeforge/db db:generate
       - run: pnpm build
+        env:
+          NEXT_PUBLIC_API_URL: http://127.0.0.1:18921/api
+      - run: pnpm exec playwright install --with-deps chromium
+      - name: Actual local history browser with intercepted synthetic account and job responses
+        shell: bash
+        run: |
+          set -euo pipefail
+          log="$(mktemp "$RUNNER_TEMP/codeforge-history.XXXXXXXX")"
+          setsid pnpm --filter @codeforge/web exec next start -H 127.0.0.1 -p 18920 >"$log" 2>&1 &
+          pid=$!
+          cleanup() {
+            kill -- "-$pid" 2>/dev/null || true
+            rm -f -- "$log"
+          }
+          trap cleanup EXIT
+          ready=0
+          for _ in {1..30}; do
+            if curl --fail --silent --max-time 2 http://127.0.0.1:18920/practice/history >/dev/null; then ready=1; break; fi
+            kill -0 "$pid" || break
+            sleep 1
+          done
+          [[ "$ready" == 1 ]] || { echo 'Local Next history route unavailable' >&2; exit 1; }
+          node apps/web/scripts/verify-practice-history-ui.mjs
