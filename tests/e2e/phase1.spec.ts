@@ -370,9 +370,40 @@ test('review, mail, candidate resume, isolated score, withdrawal and access rule
       ).toBe(400)
       expect((await browserApi(expiredPage, 'GET', '/auth/me')).status).toBe(401)
       await expiredPage.goto('/login')
-      await expiredPage.getByLabel('Email').fill(expiredEmail)
-      await expiredPage.getByLabel('Password').fill(replacementPassword)
-      await expiredPage.getByRole('button', { name: 'Sign In' }).click()
+      const submitReplacementLogin = async () => {
+        await expiredPage.getByLabel('Email').fill(expiredEmail)
+        await expiredPage.getByLabel('Password').fill(replacementPassword)
+        const login = expiredPage.waitForResponse(response => {
+          const url = new URL(response.url())
+          return url.origin === apiOrigin && url.pathname === '/api/auth/login' &&
+            response.request().method() === 'POST'
+        })
+        await expiredPage.getByRole('button', { name: 'Sign In' }).click()
+        return login
+      }
+      const safeLoginCode = async (response: Awaited<ReturnType<typeof submitReplacementLogin>>) => {
+        let body: unknown
+        try { body = await response.json() } catch { return 'HTTP_' + response.status() }
+        if (!body || typeof body !== 'object' || !('error' in body) ||
+            !body.error || typeof body.error !== 'object' || !('code' in body.error) ||
+            typeof body.error.code !== 'string' || !/^[A-Z][A-Z0-9_]{0,63}$/.test(body.error.code))
+          return 'HTTP_' + response.status()
+        return body.error.code
+      }
+      let replacementLogin = await submitReplacementLogin()
+      if (replacementLogin.status() === 429) {
+        // The fixture drives several users from one loopback IP. Respect only
+        // an actual server-provided bounded Retry-After; never bypass an account
+        // lock, invent a delay or retry an auth/CSRF failure.
+        const code = await safeLoginCode(replacementLogin)
+        const retryAfter = replacementLogin.headers()['retry-after'] ?? ''
+        expect(code, 'Replacement login must not retry an account lock').not.toBe('ACCOUNT_LOCKED')
+        expect(/^(?:[1-9]|[1-5][0-9]|60)$/.test(retryAfter), `Login HTTP 429 (${code}) requires explicit bounded Retry-After`).toBe(true)
+        await expiredPage.waitForTimeout(Number(retryAfter) * 1000)
+        replacementLogin = await submitReplacementLogin()
+      }
+      const loginCode = replacementLogin.status() === 200 ? 'OK' : await safeLoginCode(replacementLogin)
+      expect(replacementLogin.status(), `Replacement login response: ${loginCode}`).toBe(200)
       await expect(expiredPage).toHaveURL(/aptitude/)
       const refreshRace = await Promise.all([
         browserApi(expiredPage, 'POST', '/auth/refresh'),
