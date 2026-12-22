@@ -1,6 +1,7 @@
 import { createHash } from 'node:crypto'
 import { PracticePackage } from '@codeforge/shared'
 import { prisma } from '@codeforge/db'
+import { validRuntimeCertificate } from './runtime-admission.js'
 
 export function canonical(value: unknown): string {
   if (Array.isArray(value)) return `[${value.map(canonical).join(',')}]`
@@ -48,11 +49,12 @@ const unavailable = () => ({
 })
 export async function executionAvailability() {
   if (process.env.FORGE_PRACTICE_ENABLED !== '1') return unavailable()
+  const now = new Date()
   const runtime = await prisma.practiceJudgeRuntime.findFirst({
-    where: { expiresAt: { gt: new Date() } },
+    where: { expiresAt: { gt: now } },
     orderBy: { heartbeatAt: 'desc' },
-  })
-  if (!runtime || runtime.policyHash !== hash(canonical(runtime.policy))) return unavailable()
+  }).catch(() => null)
+  if (!runtime || !validRuntimeCertificate(runtime, now)) return unavailable()
   return {
     enabled: true,
     code: 'JUDGE_READY',
