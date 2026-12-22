@@ -85,6 +85,9 @@ model User {
   passwordResets   PasswordResetToken[]
   practiceVersions PracticeVersion[] @relation("PracticeAuthor")
   practiceReviews  PracticeVersion[] @relation("PracticeReviewer")
+  assignedDailyPractice DailyPracticeAssignment[] @relation("DailyPracticeAssigner")
+  reviewedDailyPractice DailyPracticeAssignment[] @relation("DailyPracticeReviewer")
+  withdrawnDailyPractice DailyPracticeWithdrawal[] @relation("DailyPracticeWithdrawer")
   practiceJobs     PracticeJob[]
   practiceSolves   PracticeSolve[]
   authoredManifests    ContestManifest[]     @relation("ContestManifestAuthor")
@@ -206,6 +209,7 @@ model AuditLog {
   ipAddress String?
   requestId String?
   createdAt DateTime @default(now())
+  dailyPracticePublication DailyPracticeAssignment?
 
   @@index([createdAt(sort: Desc)])
   @@index([actorId])
@@ -322,6 +326,7 @@ model Problem {
   contestProblems    ContestProblem[]
   discussions        Discussion[]
   dailyChallenges    DailyChallenge[]
+  dailyPracticeAssignment DailyPracticeAssignment?
   practiceVersions   PracticeVersion[]
   practiceSolves     PracticeSolve[]
   contestSubmissions ContestSubmission[]
@@ -576,7 +581,9 @@ model PracticeVersion {
   withdrawnAt DateTime?
   jobs        PracticeJob[]
   contestSubmissions ContestSubmission[]
+  dailyPracticeAssignments DailyPracticeAssignment[]
 
+  @@unique([id, problemId])
   @@unique([problemId, number])
   @@index([problemId, status])
 }
@@ -1078,6 +1085,45 @@ model DailyChallenge {
   problemId String
   problem   Problem  @relation(fields: [problemId], references: [id])
 }
+
+// Internal-only, immutable version-bound global assignment. Legacy DailyChallenge
+// is not migrated. A day and canonical problem stay reserved after withdrawal.
+model DailyPracticeAssignment {
+  id                 String   @id @default(uuid())
+  day                DateTime @unique @db.Date
+  scope              String   @default("GLOBAL")
+  problemId          String   @unique
+  problem            Problem  @relation(fields: [problemId], references: [id], onDelete: Restrict, onUpdate: Restrict)
+  versionId          String
+  version            PracticeVersion @relation(fields: [versionId, problemId], references: [id, problemId], onDelete: Restrict, onUpdate: Restrict)
+  packageHash        String
+  policyHash         String
+  rightsBasis        String
+  reviewerId         String
+  reviewer           User @relation("DailyPracticeReviewer", fields: [reviewerId], references: [id], onDelete: Restrict, onUpdate: Restrict)
+  publicationAuditId String @unique
+  publicationAudit   AuditLog @relation(fields: [publicationAuditId], references: [id], onDelete: Restrict, onUpdate: Restrict)
+  releaseApprovedAt  DateTime @db.Timestamp(3)
+  releasePublishedAt DateTime @db.Timestamp(3)
+  assignedById       String
+  assignedBy         User @relation("DailyPracticeAssigner", fields: [assignedById], references: [id], onDelete: Restrict, onUpdate: Restrict)
+  assignedAt         DateTime @default(now()) @db.Timestamptz(3)
+  withdrawal         DailyPracticeWithdrawal?
+
+  @@index([versionId, problemId])
+}
+
+// A tombstone, not deletion or replacement. Serving is not implemented.
+// Future readers must also revalidate the current release and execution policy.
+model DailyPracticeWithdrawal {
+  assignmentId String @id
+  assignment   DailyPracticeAssignment @relation(fields: [assignmentId], references: [id], onDelete: Restrict, onUpdate: Restrict)
+  actorId      String
+  actor        User @relation("DailyPracticeWithdrawer", fields: [actorId], references: [id], onDelete: Restrict, onUpdate: Restrict)
+  reason       String
+  withdrawnAt  DateTime @default(now()) @db.Timestamptz(3)
+}
+
 
 model StudyPlan {
   id           String   @id @default(uuid())
