@@ -1,7 +1,7 @@
 import { selectDailyCandidate, queryForDailyBank } from './daily-bank.mjs'
 
-// Internal source-only inspection. Not imported by the API, scheduler, or
-// public capabilities. No path here creates, publishes, or withdraws anything.
+// Internal source-only inspection and bounded assignment writer. Not imported
+// by the API, scheduler or public capabilities. No path publishes or withdraws.
 const MAX_HISTORY = 3660
 const HASH = /^[0-9a-f]{64}$/
 const ID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/
@@ -49,7 +49,8 @@ async function checkRuntime(tx, now, verifyRuntimeBinding, validation) {
   // callback supplied through an HTTP request. It may read this tx only.
   const binding = await verifyRuntimeBinding(tx, structuredClone(runtime), new Date(now.valueOf()))
   if (!verifiedBinding(runtime, binding, now)) return null
-  return { policyHash: runtime.policyHash, expiresAt: binding.expiresAt }
+  return { policyHash: runtime.policyHash, expiresAt: binding.expiresAt,
+    runtimeId: runtime.id, evidenceHash: runtime.evidenceHash, bindingId: binding.bindingId }
 }
 
 const actorSelect = { id: true, role: true, emailVerifiedAt: true, isBanned: true }
@@ -59,17 +60,52 @@ const actorSelect = { id: true, role: true, emailVerifiedAt: true, isBanned: tru
  * check with fresh server time and runtime binding inside its own transaction.
  */
 export async function inspectDailyAssignmentGate(db, actorId, dependencies = {}) {
+  return evaluateDailyGate(db, actorId, dependencies, null)
+}
+
+/** Internal-only writer. The enclosing trusted server authenticates the operator
+ * and obtains explicit approval for this exact UTC day/problem/version. Neither
+ * the authority dependencies nor the actor may originate from a request body.
+ * No production entry point or genuine verifier is installed. */
+export async function writeDailyAssignment(db, actorId, request, dependencies = {}) {
+  if (!object(request) || typeof request.day !== 'string' ||
+      !/^\d{4}-\d{2}-\d{2}$/.test(request.day) ||
+      dayOf(new Date(request.day+'T00:00:00.000Z')) !== request.day ||
+      !id(request.problemId) || !id(request.immutableVersionId)) return unavailable('EXACT_APPROVAL_REQUIRED')
+  return evaluateDailyGate(db, actorId, dependencies, Object.freeze({day:request.day,
+    problemId:request.problemId,immutableVersionId:request.immutableVersionId}))
+}
+
+class AbortAssignment extends Error {
+  constructor(reason, day) { super(reason); this.reason=reason; this.day=day }
+}
+const assignmentSelect = { id:true, day:true, scope:true, problemId:true, versionId:true,
+  packageHash:true, policyHash:true, rightsBasis:true, reviewerId:true, publicationAuditId:true,
+  releaseApprovedAt:true, releasePublishedAt:true, assignedById:true, assignedAt:true,
+  withdrawal:{select:{assignmentId:true}} }
+const sameDate = (a,b) => date(a) && date(b) && a.valueOf()===b.valueOf()
+const sameProvenance = (row,data) => id(row?.id) && row.scope===data.scope &&
+  sameDate(row.day,data.day) && row.problemId===data.problemId && row.versionId===data.versionId &&
+  row.packageHash===data.packageHash && row.policyHash===data.policyHash && row.rightsBasis===data.rightsBasis &&
+  row.reviewerId===data.reviewerId && row.publicationAuditId===data.publicationAuditId &&
+  sameDate(row.releaseApprovedAt,data.releaseApprovedAt) && sameDate(row.releasePublishedAt,data.releasePublishedAt) &&
+  id(row.assignedById) && date(row.assignedAt) && dayOf(row.assignedAt) === dayOf(data.day) && row.withdrawal===null
+const receipt = (row, status, day) => Object.freeze({status,day,timeZone:'UTC',assignmentId:row.id,
+  problemId:row.problemId,immutableVersionId:row.versionId,publicExposure:false,canSchedule:false})
+
+async function evaluateDailyGate(db, actorId, dependencies, request) {
   if (!id(actorId)) return unavailable('OPERATOR_REQUIRED')
   let observedDay = null
   try {
     return await db.$transaction(async tx => {
       // Static transaction command; enforce DB read-only, not merely a convention.
-      await tx.$executeRaw`SET TRANSACTION READ ONLY`
+      if (!request) await tx.$executeRaw`SET TRANSACTION READ ONLY`
       const clock = await tx.$queryRaw`SELECT statement_timestamp() AS "now"`
       const now = Array.isArray(clock) && clock.length === 1 ? clock[0]?.now : null
       const day = dayOf(now)
       if (!day) return unavailable('CLOCK_UNAVAILABLE')
       observedDay = day
+      if (request && request.day !== day) return unavailable('APPROVED_DAY_NOT_CURRENT',day)
       const operator = await tx.user.findUnique({ where: { id: actorId }, select: actorSelect })
       if (!verifiedActor(operator, actorId, ['ADMIN', 'SUPER_ADMIN'], now)) return unavailable('OPERATOR_REQUIRED')
       const { verifyRuntimeBinding, validation } = dependencies ?? {}
@@ -85,7 +121,7 @@ export async function inspectDailyAssignmentGate(db, actorId, dependencies = {})
         select: { date: true, problemId: true }, orderBy: { date: 'asc' }, take: MAX_HISTORY + 1,
       })
       const current = await tx.dailyPracticeAssignment.findMany({
-        select: { day: true, problemId: true, withdrawal: { select: { assignmentId: true } } },
+        select: request ? assignmentSelect : { day: true, problemId: true, withdrawal: { select: { assignmentId: true } } },
         orderBy: { day: 'asc' }, take: MAX_HISTORY + 1,
       })
       if (!Array.isArray(legacy) || !Array.isArray(current) || legacy.length + current.length > MAX_HISTORY)
@@ -103,10 +139,21 @@ export async function inspectDailyAssignmentGate(db, actorId, dependencies = {})
       }
       if (legacy.some(row => dayOf(row.date) === day)) return unavailable('LEGACY_DAY_RESERVED', day)
       const existing = current.find(row => dayOf(row.day) === day)
-      if (existing) return unavailable(existing.withdrawal ? 'DAY_WITHDRAWN' : 'DAY_RESERVED', day)
-      const rows = await tx.practiceVersion.findMany(queryForDailyBank(day))
-      const chosen = selectDailyCandidate({ now, policyHash, rows, history })
-      if (chosen.status !== 'PRIVATE_CANDIDATE_ONLY') return unavailable(chosen.reason, day)
+      if (existing && (!request || existing.withdrawal)) return unavailable(existing.withdrawal ? 'DAY_WITHDRAWN' : 'DAY_RESERVED', day)
+      if (existing && (existing.problemId!==request.problemId || existing.versionId!==request.immutableVersionId))
+        return unavailable('DAY_CONFLICT',day)
+      // Only an already matched same-day row may be considered idempotent. Its
+      // original reservation is excluded solely for exact release revalidation.
+      const candidateHistory = existing ? history.filter(row=>dayOf(row.date)!==day) : history
+      let chosen
+      if (existing) chosen = { immutableVersionId:existing.versionId, problemId:existing.problemId }
+      else {
+        const rows = await tx.practiceVersion.findMany(queryForDailyBank(day))
+        chosen = selectDailyCandidate({ now, policyHash, rows, history:candidateHistory })
+        if (chosen.status !== 'PRIVATE_CANDIDATE_ONLY') return unavailable(chosen.reason, day)
+        if (request && (chosen.problemId!==request.problemId || chosen.immutableVersionId!==request.immutableVersionId))
+          return unavailable('APPROVED_CANDIDATE_CHANGED',day)
+      }
       // Re-read the exact selected version, including private package only for
       // internal validation. It is never returned, logged, executed, or exposed.
       const v = await tx.practiceVersion.findUnique({
@@ -120,7 +167,7 @@ export async function inspectDailyAssignmentGate(db, actorId, dependencies = {})
       })
       if (!v || v.id !== chosen.immutableVersionId || v.problemId !== chosen.problemId)
         return unavailable('RELEASE_NOT_CURRENT', day)
-      const exact = selectDailyCandidate({ now, policyHash, rows: [v], history })
+      const exact = selectDailyCandidate({ now, policyHash, rows: [v], history:candidateHistory })
       if (exact.status !== 'PRIVATE_CANDIDATE_ONLY' || exact.immutableVersionId !== chosen.immutableVersionId)
         return unavailable('RELEASE_NOT_CURRENT', day)
       const reviewer = await tx.user.findUnique({ where: { id: v.reviewerId }, select: actorSelect })
@@ -173,6 +220,34 @@ export async function inspectDailyAssignmentGate(db, actorId, dependencies = {})
       const end = Array.isArray(endClock) && endClock.length === 1 ? endClock[0]?.now : null
       if (!date(end) || end < now || dayOf(end) !== day) return unavailable('UTC_DAY_CHANGED')
       if (binding.expiresAt <= end) return unavailable('NO_VERIFIED_RUNTIME_BINDING', day)
+      if (request) {
+        const data = { day:dayOpen, scope:'GLOBAL', problemId:v.problemId,versionId:v.id,
+          packageHash:v.packageHash,policyHash,rightsBasis:v.rightsBasis,reviewerId:v.reviewerId,
+          publicationAuditId:audit.id,releaseApprovedAt:v.approvedAt,releasePublishedAt:v.publishedAt,assignedById:actorId }
+        const fresh = await checkRuntime(tx,end,verifyRuntimeBinding,validation)
+        if (!fresh || fresh.runtimeId!==binding.runtimeId || fresh.evidenceHash!==binding.evidenceHash ||
+            fresh.bindingId!==binding.bindingId || fresh.policyHash!==policyHash) return unavailable('NO_VERIFIED_RUNTIME_BINDING',day)
+        const before = await tx.$queryRaw`SELECT statement_timestamp() AS "now"`
+        const ready = Array.isArray(before)&&before.length===1 ? before[0]?.now : null
+        if (!date(ready)||ready<end||dayOf(ready)!==day) return unavailable('UTC_DAY_CHANGED')
+        if (binding.expiresAt<=ready||fresh.expiresAt<=ready) return unavailable('NO_VERIFIED_RUNTIME_BINDING',day)
+        if (existing) {
+          if (!sameProvenance(existing,data)||existing.assignedAt>ready) return unavailable('STORED_PROVENANCE_MISMATCH',day)
+          return receipt(existing,'ALREADY_ASSIGNED_INTERNAL',day)
+        }
+        // The immutable DB trigger supplies assignment time and checks exact
+        // publication provenance. No UPDATE, UPSERT, or legacy write exists.
+        const inserted = await tx.dailyPracticeAssignment.create({data,select:assignmentSelect})
+        const after = await tx.$queryRaw`SELECT statement_timestamp() AS "now"`
+        const committed = Array.isArray(after)&&after.length===1 ? after[0]?.now : null
+        // Throw instead of returning an unavailable result: Prisma must roll
+        // back the attempted insert if the time/provenance assertion fails.
+        if (!date(committed)||committed<ready||dayOf(committed)!==day) throw new AbortAssignment('UTC_DAY_CHANGED',null)
+        if (binding.expiresAt<=committed||fresh.expiresAt<=committed) throw new AbortAssignment('NO_VERIFIED_RUNTIME_BINDING',day)
+        if (!sameProvenance(inserted,data)||inserted.assignedById!==actorId||inserted.assignedAt<ready||inserted.assignedAt>committed)
+          throw new AbortAssignment('STORED_PROVENANCE_MISMATCH',day)
+        return receipt(inserted,'ASSIGNED_INTERNAL',day)
+      }
       // Never return secrets, private package, raw audit, reviewer details,
       // validation jobs/evidence or a claim that scheduling is authorized.
       return Object.freeze({ status: 'READY_FOR_OPERATOR_REVIEW', day, timeZone: 'UTC',
@@ -181,7 +256,11 @@ export async function inspectDailyAssignmentGate(db, actorId, dependencies = {})
         difficultyBand: exact.difficultyBand, preferredTopic: chosen.preferredTopic,
         topicFallback: chosen.topicFallback, publicExposure: false, canSchedule: false })
     }, { isolationLevel: 'Serializable', timeout: 10000 })
-  } catch {
+  } catch (error) {
+    if (request && error instanceof AbortAssignment) return unavailable(error.reason,error.day)
+    // Retry requires the enclosing operator to request the same exact identity.
+    // No blind retry can choose another problem or overwrite a winner.
+    if (request && ['P2034','P2002'].includes(error?.code)) return unavailable('ASSIGNMENT_RACE_RETRY_REQUIRED',observedDay)
     // No exception payload, raw query, package or private error exposed.
     return unavailable('STORE_UNAVAILABLE', observedDay)
   }

@@ -172,3 +172,54 @@ constructor were replaced by local inert stand-ins, so no Prisma client,
 database, external service or judge was initialized. This is not equivalent
 to a full build or the normal checkout-based command above. Actual local
 Prisma query execution and runtime certification remain unverified.
+
+
+## Internal exact-approved assignment writer (development only)
+
+`writeDailyAssignment(db, actorId, { day, problemId, immutableVersionId }, dependencies)`
+shares the inspection evaluator, but runs in a new Serializable read-write
+transaction. It cannot use a previous inspection as authorization. Only an
+operator authenticated by trusted enclosing server code can call it; the
+exact UTC day and candidate must have been explicitly approved. Dependencies
+must be server-owned; the supplied actor ID is never a request identity
+claim. No real verifier, route, scheduler, public assignment, or worker is
+wired. Default dependencies fail unavailable.
+
+The writer requires the approved day to equal database UTC statement time.
+It repeats all current eligibility, history, reviewer, package, immutable
+release, independent runtime binding, audit and accepted reference job
+checks. A new assignment must still be the deterministic candidate.
+Existing matching day/problem/version is an idempotent internal receipt
+only after revalidating exact stored provenance, current runtime and release;
+an existing conflicting row, legacy day, tombstone or invalid provenance
+remains unavailable. No replacement, upsert, backfill or withdrawal.
+The implemented writer only accepts today, not future reservations or prior
+day assignments. Idempotent receipts can be requested by any independently
+verified global operator; the original assignee and timestamp are immutable.
+
+A second independent runtime binding check and a new statement clock precede
+the write. The database trigger chooses assignment time and enforces
+provenance and uniqueness. A final clock and returned immutable metadata
+check run inside the transaction; an expiry, midnight crossing or incorrect
+receipt throws to roll back rather than committing an unavailable result.
+The only mutation is one `DailyPracticeAssignment.create` call. A unique or
+Serializable conflict returns `ASSIGNMENT_RACE_RETRY_REQUIRED`, not a silent
+retry or new candidate; the enclosing operator may explicitly retry the
+same day/problem/version. Other errors return opaque unavailability.
+The transaction snapshot and checks do not turn an expired or withdrawn
+release into current serving authority; future public readers must recheck
+live conditions independently.
+
+The eleven grouped synthetic fixture tests retain all seven inspection
+regressions and add a staged transaction mock covering one append,
+idempotent replay, authorization/approval/history conflicts, false runtime
+binding, post-insert rollback and unique/serializable failures (including
+commit-time failure). All eleven passed using source-bound exact candidate
+gate/test/planner and exact shared package schema/reference validator with
+in-memory imports, the installed TypeScript/Zod runtime, exact canonical/hash
+functions extracted from the package module, and an inert conflict
+constructor. No actual database, worker, real source execution, network or
+credential access occurred. A local checkout test and isolated PostgreSQL
+writer/actual concurrent transactions remain mandatory before integrating
+any production entry point. Real independent gVisor qualification is still
+unavailable; this module does not certify it.

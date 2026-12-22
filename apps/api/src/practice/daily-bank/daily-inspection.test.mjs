@@ -2,7 +2,7 @@ import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import { PracticePackage } from '@codeforge/shared'
 import { dailyInspectionValidation as validation } from './daily-inspection-adapter.ts'
-import { inspectDailyAssignmentGate } from './daily-inspection.mjs'
+import { inspectDailyAssignmentGate, writeDailyAssignment } from './daily-inspection.mjs'
 
 const uuid = n => '00000000-0000-4000-8000-' + String(n).padStart(12, '0')
 const now = new Date('2027-01-02T12:00:00Z')
@@ -206,4 +206,124 @@ test('new SQL statement clock detects midnight and runtime binding expiry', asyn
   assert.equal((await inspect(f)).reason,'UTC_DAY_CHANGED')
   f=fixture(); f.state.clocks=[now,expiry]
   assert.equal((await inspect(f)).reason,'NO_VERIFIED_RUNTIME_BINDING')
+})
+
+
+const approval = Object.freeze({day:'2027-01-02',problemId:P,immutableVersionId:V})
+function writerFixture() {
+  const f=fixture()
+  f.state.clocks=[now,new Date(now.valueOf()+100),new Date(now.valueOf()+200),new Date(now.valueOf()+400)]
+  const original=f.db.$transaction
+  // Synthetic rollback fixture: stage create until callback resolves, then commit.
+  // Actual PostgreSQL transaction/constraints need separate local integration.
+  let staged=null
+  f.tx.dailyPracticeAssignment.create=async ({data,select})=>{
+    f.calls.push({name:'create',data,select})
+    assert.equal(staged,null)
+    assert.equal(data.assignedAt,undefined)
+    staged={...structuredClone(data), id:uuid(30),assignedAt:new Date(now.valueOf()+300),withdrawal:null}
+    return structuredClone(staged)
+  }
+  f.db.$transaction=async (fn,options)=>{
+    staged=null
+    try {
+      const value=await original(fn,options)
+      if(staged) f.state.current.push(staged)
+      return value
+    } finally { staged=null }
+  }
+  return f
+}
+const write=(f,request=approval)=>writeDailyAssignment(f.db,A,request,f.deps)
+const didWrite=f=>f.calls.some(c=>c.name==='create')
+
+test('writer performs one internal append, does not expose raw provenance, and revalidates idempotent replay',async()=>{
+  const f=writerFixture()
+  const first=await write(f)
+  assert.equal(first.status,'ASSIGNED_INTERNAL')
+  assert.equal(first.assignmentId,uuid(30))
+  assert.equal(first.publicExposure,false)
+  assert.equal(first.canSchedule,false)
+  assert.equal(f.state.current.length,1)
+  assert.equal(f.calls.some(c=>c.name==='readOnly'),false)
+  assert.equal(f.calls.filter(c=>c.name==='runtime').length,2)
+  assert.equal(f.calls.filter(c=>c.name==='create').length,1)
+  assert.equal(f.state.current[0].publicationAuditId,AU)
+  assert.equal(f.state.current[0].packageHash,packageHash)
+  assert.equal(f.state.current[0].policyHash,policyHash)
+  assert.equal(f.state.current[0].assignedById,A)
+  for (const marker of [packageHash,policyHash,AU,R,'HIDDEN-FIXTURE','SYNTHETIC-REFERENCE','PRIVATE-RECEIPT'])
+    assert.equal(JSON.stringify(first).includes(marker),false)
+  f.calls.length=0
+  f.state.clocks=[new Date(now.valueOf()+500),new Date(now.valueOf()+600),new Date(now.valueOf()+700)]
+  const replay=await write(f)
+  assert.equal(replay.status,'ALREADY_ASSIGNED_INTERNAL')
+  assert.equal(replay.assignmentId,first.assignmentId)
+  assert.equal(didWrite(f),false)
+  assert.equal(f.calls.some(c=>c.name==='jobs'),true)
+  assert.equal(f.state.current.length,1)
+})
+
+test('writer rejects false authority, stale approval, reservations and provenance without writes',async()=>{
+  const cases=[
+    [f=>{delete f.deps.verifyRuntimeBinding},approval,'NO_VERIFIED_RUNTIME_BINDING'],
+    [f=>{f.deps.verifyRuntimeBinding=async()=>({status:'VERIFIED_RUNTIME_BINDING',policyHash})},approval,'NO_VERIFIED_RUNTIME_BINDING'],
+    [f=>{f.state.operator.isBanned=true},approval,'OPERATOR_REQUIRED'],
+    [f=>{f.state.reviewer.isBanned=true},approval,'REVIEWER_NOT_VERIFIED'],
+    [f=>{f.state.audit.payload.rightsConfirmed=false},approval,'PUBLICATION_EVIDENCE_INVALID'],
+    [f=>{f.state.jobs=[]},approval,'REFERENCE_VALIDATION_UNAVAILABLE'],
+    [f=>{}, {...approval,day:'2027-01-03'},'APPROVED_DAY_NOT_CURRENT'],
+    [f=>{}, {...approval,immutableVersionId:uuid(99)},'APPROVED_CANDIDATE_CHANGED'],
+    [f=>{f.state.legacy=[{date:dayOpen,problemId:P}]},approval,'LEGACY_DAY_RESERVED'],
+    [f=>{f.state.current=[{day:dayOpen,problemId:P,versionId:V,withdrawal:{assignmentId:uuid(30)}}]},approval,'DAY_WITHDRAWN'],
+    [f=>{f.state.current=[{day:dayOpen,problemId:P,versionId:uuid(99),withdrawal:null}]},approval,'DAY_CONFLICT'],
+    [f=>{f.state.current=[{day:dayOpen,problemId:P,versionId:V,withdrawal:null}]},approval,'STORED_PROVENANCE_MISMATCH'],
+  ]
+  for (const [mutate,req,reason] of cases) {
+    const f=writerFixture();mutate(f)
+    assert.equal((await write(f,req)).reason,reason)
+    assert.equal(didWrite(f),false)
+  }
+  const f=writerFixture()
+  assert.equal((await write(f,{day:'2027-02-31',problemId:P,immutableVersionId:V})).reason,'EXACT_APPROVAL_REQUIRED')
+  assert.equal(f.calls.length,0)
+})
+
+test('writer rechecks independent binding and UTC clock before/after mutation; rolls back on failure',async()=>{
+  let f=writerFixture(), calls=0
+  const verify=f.deps.verifyRuntimeBinding
+  f.deps.verifyRuntimeBinding=async(...args)=>++calls===1?verify(...args):null
+  assert.equal((await write(f)).reason,'NO_VERIFIED_RUNTIME_BINDING')
+  assert.equal(didWrite(f),false)
+  f=writerFixture();f.state.clocks[2]=new Date('2027-01-03T00:00:00Z')
+  assert.equal((await write(f)).reason,'UTC_DAY_CHANGED')
+  assert.equal(didWrite(f),false)
+  f=writerFixture();f.state.clocks[3]=new Date('2027-01-03T00:00:00Z')
+  assert.equal((await write(f)).reason,'UTC_DAY_CHANGED')
+  assert.equal(didWrite(f),true);assert.equal(f.state.current.length,0)
+  f=writerFixture();f.state.clocks[3]=expiry
+  assert.equal((await write(f)).reason,'NO_VERIFIED_RUNTIME_BINDING')
+  assert.equal(didWrite(f),true);assert.equal(f.state.current.length,0)
+  f=writerFixture()
+  const create=f.tx.dailyPracticeAssignment.create
+  f.tx.dailyPracticeAssignment.create=async args=>({...await create(args),versionId:uuid(99)})
+  assert.equal((await write(f)).reason,'STORED_PROVENANCE_MISMATCH')
+  assert.equal(f.state.current.length,0)
+})
+
+test('writer reports serializable and unique races and opaque outages; never retries or changes identity',async()=>{
+  for(const code of ['P2034','P2002','P9999']) {
+    const f=writerFixture();let attempts=0
+    f.tx.dailyPracticeAssignment.create=async()=>{attempts++;throw Object.assign(new Error('PRIVATE DATABASE ERROR'),{code})}
+    const out=await write(f)
+    assert.equal(out.reason,code==='P9999'?'STORE_UNAVAILABLE':'ASSIGNMENT_RACE_RETRY_REQUIRED')
+    assert.equal(attempts,1)
+    assert.equal(f.state.current.length,0)
+    assert.equal(JSON.stringify(out).includes('PRIVATE DATABASE ERROR'),false)
+  }
+  const f=writerFixture()
+  f.db.$transaction=async(fn)=>{await fn(f.tx);throw Object.assign(new Error('serialization at commit'),{code:'P2034'})}
+  assert.equal((await write(f)).reason,'ASSIGNMENT_RACE_RETRY_REQUIRED')
+  assert.equal(f.calls.filter(c=>c.name==='create').length,1)
+  assert.equal(f.state.current.length,0)
 })
