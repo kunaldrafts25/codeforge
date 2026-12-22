@@ -4,13 +4,14 @@ import { useEffect, useState } from 'react'
 import { useParams } from 'next/navigation'
 import Link from 'next/link'
 import { api } from '@/lib/api'
+import { quizOutcomeLabel } from '@/lib/quiz-result'
 
 type Result = {
   title: string
   rawScore: number
   maxScore: number
   submittedAt: string
-  responses: { questionId: string; isCorrect: boolean; pointsAwarded: number }[]
+  responses: { questionId: string; outcome?: unknown; pointsAwarded: number }[]
 }
 
 export default function ResultPage() {
@@ -43,7 +44,7 @@ export default function ResultPage() {
           <ol className="mt-6 list-decimal pl-6">
             {result.responses.map(r => (
               <li key={r.questionId} className="py-1">
-                {r.isCorrect ? 'Correct' : 'Incorrect'} · {r.pointsAwarded} points
+                {quizOutcomeLabel(r.outcome)} · {r.pointsAwarded} points
               </li>
             ))}
           </ol>

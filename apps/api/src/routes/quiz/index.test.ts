@@ -315,6 +315,7 @@ describe('fixed objective quiz journey', () => {
     })
     expect(result.json().rawScore).toBe(2)
     expect(result.json().maxScore).toBe(2)
+    expect(result.json().responses.map((row: { outcome: string }) => row.outcome)).toEqual(['CORRECT', 'CORRECT'])
     expect(
       (
         await app.inject({
@@ -325,6 +326,44 @@ describe('fixed objective quiz journey', () => {
         })
       ).statusCode
     ).toBe(409)
+  })
+
+  it('distinguishes unanswered from incorrect and preserves the authoritative score', async () => {
+    await app.inject({
+      method: 'POST',
+      url: '/quiz/review/tests/sample-test/publish',
+      headers: { 'x-role': 'REVIEWER' },
+      payload: { rightsConfirmed: true, license: 'Original work' },
+    })
+    const headers = { 'x-user-id': 'alice' }
+    const started = await app.inject({ method: 'POST', url: '/quiz/tests/sample-test/start', headers })
+    expect(started.statusCode).toBe(200)
+    const id = started.json().attemptId as string
+    // A literal false is a real answer, not missing. Leave the MCQ unanswered.
+    const saved = await app.inject({
+      method: 'PUT', url: `/quiz/attempts/${id}/answer`, headers,
+      payload: { questionId: fixture.test.items[1]!.questionId, answer: { value: false } },
+    })
+    expect(saved.statusCode).toBe(200)
+    expect((await app.inject({ url: `/quiz/attempts/${id}/result`, headers })).statusCode).toBe(409)
+    expect((await app.inject({ method: 'POST', url: `/quiz/attempts/${id}/submit`, headers })).statusCode).toBe(200)
+    const result = await app.inject({ url: `/quiz/attempts/${id}/result`, headers })
+    expect(result.statusCode).toBe(200)
+    expect(result.json()).toMatchObject({
+      rawScore: 0, maxScore: 2,
+      responses: [
+        { questionId: fixture.test.items[0]!.questionId, isCorrect: false, outcome: 'UNANSWERED', pointsAwarded: 0 },
+        { questionId: fixture.test.items[1]!.questionId, isCorrect: false, outcome: 'INCORRECT', pointsAwarded: 0 },
+      ],
+    })
+    expect(JSON.stringify(result.json())).not.toContain('answerPayload')
+    expect(JSON.stringify(result.json())).not.toContain('correctIds')
+    expect((await app.inject({ url: `/quiz/attempts/${id}/result`, headers: { 'x-user-id': 'bob' } })).statusCode).toBe(404)
+    // Historical or incomplete grading must not turn a null correctness into an incorrect answer.
+    const answered = [...fixture.responses.values()].find(row => row.questionId === fixture.test.items[1]!.questionId)!
+    answered.isCorrect = null
+    const incomplete = await app.inject({ url: `/quiz/attempts/${id}/result`, headers })
+    expect(incomplete.json().responses[1].outcome).toBe('UNAVAILABLE')
   })
 
   it('closes expired attempts using the server start time', async () => {
@@ -347,6 +386,7 @@ describe('fixed objective quiz journey', () => {
     const result = await app.inject(`/quiz/attempts/${id}/result`)
     expect(result.statusCode).toBe(200)
     expect(result.json().rawScore).toBe(0)
+    expect(result.json().responses.map((row: { outcome: string }) => row.outcome)).toEqual(['UNANSWERED', 'UNANSWERED'])
   })
 })
 

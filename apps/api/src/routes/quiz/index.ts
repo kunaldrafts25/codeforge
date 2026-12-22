@@ -134,6 +134,21 @@ export function reviewable(
   })
 }
 
+// Use the same stored-answer predicate for final grading and its result projection.
+// No answer payload or frozen scoring key is returned to a candidate.
+function hasRecordedAnswer(answer: unknown): boolean {
+  return Boolean(answer && typeof answer === 'object' && Object.keys(answer).length > 0)
+}
+
+function resultOutcome(answer: unknown, isCorrect: boolean | null, pointsAwarded: number) {
+  if (!hasRecordedAnswer(answer)) {
+    return isCorrect === false && pointsAwarded === 0 ? 'UNANSWERED' : 'UNAVAILABLE'
+  }
+  if (isCorrect === true) return 'CORRECT'
+  if (isCorrect === false) return 'INCORRECT'
+  return 'UNAVAILABLE'
+}
+
 function deadline(deadlineAt: Date | null): number {
   if (!deadlineAt) throw conflict('DEADLINE_MISSING', 'Attempt requires operator review')
   return deadlineAt.getTime()
@@ -179,10 +194,7 @@ async function finalize(id: string, userId: string, requireExpiry = false) {
         let score = 0
         for (const response of attempt.responses) {
           const snapshot = frozen(response.scoringSnapshot)
-          const answered =
-            response.answerPayload &&
-            typeof response.answerPayload === 'object' &&
-            Object.keys(response.answerPayload).length > 0
+          const answered = hasRecordedAnswer(response.answerPayload)
           const result = answered
             ? gradeQuestion(
                 snapshot.type,
@@ -598,6 +610,7 @@ export const quizRoutes: FastifyPluginAsyncZod = async app => {
         responses: final.responses.map(r => ({
           questionId: r.questionId,
           isCorrect: r.isCorrect,
+          outcome: resultOutcome(r.answerPayload, r.isCorrect, r.pointsAwarded),
           pointsAwarded: r.pointsAwarded,
         })),
       }
