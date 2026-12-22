@@ -1,7 +1,7 @@
 # One reviewed branch-only public-repository qualification. No user secrets,
 # artifact/cache storage, manual dispatch, PR jobs, deployment or publishing.
-# Stage 13: qualify normal checks and exact future main Gitleaks scanner while
-# retaining prior real isolated Phase3/legacy and capacity/restore evidence.
+# Stage 14: scanner-only metadata diagnostic after an actual redacted scan
+# found historical patterns. Normal four already passed on identical source.
 name: Campus test-only qualification
 on:
   push:
@@ -12,7 +12,7 @@ permissions:
   contents: read
 
 concurrency:
-  group: campus-main-ci-consolidation
+  group: campus-gitleaks-redacted-metadata
   cancel-in-progress: false
 
 env:
@@ -29,83 +29,6 @@ env:
   SENTRY_DSN: ''
 
 jobs:
-  lint:
-    if: ${{ github.event_name == 'push' && github.repository == 'kunaldrafts25/codeforge' && github.ref == 'refs/heads/develop/codeforge-campus' }}
-    runs-on: ubuntu-24.04
-    timeout-minutes: 30
-    steps:
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
-        with:
-          persist-credentials: false
-      - uses: pnpm/action-setup@b906affcce14559ad1aafd4ab0e942779e9f58b1 # v4
-        with:
-          version: '9.0.0'
-          run_install: false
-      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
-        with:
-          node-version: '20'
-      - run: pnpm install --frozen-lockfile
-      - run: pnpm --filter @codeforge/db db:generate
-      - run: pnpm lint
-
-  typecheck:
-    if: ${{ github.event_name == 'push' && github.repository == 'kunaldrafts25/codeforge' && github.ref == 'refs/heads/develop/codeforge-campus' }}
-    runs-on: ubuntu-24.04
-    timeout-minutes: 30
-    steps:
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
-        with:
-          persist-credentials: false
-      - uses: pnpm/action-setup@b906affcce14559ad1aafd4ab0e942779e9f58b1 # v4
-        with:
-          version: '9.0.0'
-          run_install: false
-      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
-        with:
-          node-version: '20'
-      - run: pnpm install --frozen-lockfile
-      - run: pnpm --filter @codeforge/db db:generate
-      - run: pnpm typecheck
-
-  test:
-    if: ${{ github.event_name == 'push' && github.repository == 'kunaldrafts25/codeforge' && github.ref == 'refs/heads/develop/codeforge-campus' }}
-    runs-on: ubuntu-24.04
-    timeout-minutes: 30
-    steps:
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
-        with:
-          persist-credentials: false
-      - uses: pnpm/action-setup@b906affcce14559ad1aafd4ab0e942779e9f58b1 # v4
-        with:
-          version: '9.0.0'
-          run_install: false
-      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
-        with:
-          node-version: '20'
-      - run: pnpm install --frozen-lockfile
-      - run: pnpm --filter @codeforge/db db:generate
-      - run: pnpm test
-
-  build:
-    if: ${{ github.event_name == 'push' && github.repository == 'kunaldrafts25/codeforge' && github.ref == 'refs/heads/develop/codeforge-campus' }}
-    runs-on: ubuntu-24.04
-    timeout-minutes: 30
-    needs: [lint, typecheck, test]
-    steps:
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
-        with:
-          persist-credentials: false
-      - uses: pnpm/action-setup@b906affcce14559ad1aafd4ab0e942779e9f58b1 # v4
-        with:
-          version: '9.0.0'
-          run_install: false
-      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
-        with:
-          node-version: '20'
-      - run: pnpm install --frozen-lockfile
-      - run: pnpm --filter @codeforge/db db:generate
-      - run: pnpm build
-
   gitleaks:
     if: ${{ github.event_name == 'push' && github.repository == 'kunaldrafts25/codeforge' && github.ref == 'refs/heads/develop/codeforge-campus' }}
     runs-on: ubuntu-24.04
@@ -134,4 +57,66 @@ jobs:
           # Pinned official release asset digest, not a mutable checksum fetch.
           printf '%s  %s\n' '551f6fc83ea457d62a0d98237cbad105af8d557003051f41f3e7ca7b3f2470eb' "$archive" | sha256sum --check --status
           tar --extract --gzip --file "$archive" --directory "$tool_dir" --no-same-owner --no-same-permissions gitleaks
-          "$tool_dir/gitleaks" git --no-banner --redact=100 --config .gitleaks.toml --exit-code 1 --log-opts 'HEAD origin/main' .
+          report="$tool_dir/findings.json"
+          status=0
+          "$tool_dir/gitleaks" git --no-banner --redact=100 --config .gitleaks.toml \
+            --exit-code 42 --log-opts 'HEAD origin/main' --report-format json --report-path "$report" . || status=$?
+          if [[ "$status" == 0 ]]; then
+            echo 'PASS: redacted scanner found no leaks'
+            exit 0
+          fi
+          if [[ "$status" != 42 ]]; then
+            echo 'Scanner runtime failed; no report metadata emitted'
+            exit 1
+          fi
+          # Never print Match, Secret, Entropy, Fingerprint, Links, raw JSON, or
+          # scanner verbose output. This report is local to the temporary runner
+          # directory only and removed by the EXIT trap. Output allowlisted
+          # metadata with strict schema and size bounds.
+          python3 - "$report" <<'PY'
+          import json
+          import re
+          import sys
+          from pathlib import PurePosixPath
+
+          RULES = {
+              "supabase-pooler-url": "known-provider-credential-pattern",
+              "jwt-secret-pattern": "known-application-credential-pattern",
+              "generic-password-in-url": "generic-credential-pattern",
+          }
+
+          try:
+              with open(sys.argv[1], "rb") as stream:
+                  raw = stream.read(4 * 1024 * 1024 + 1)
+              if len(raw) > 4 * 1024 * 1024:
+                  raise ValueError()
+              findings = json.loads(raw)
+              if not isinstance(findings, list) or not 1 <= len(findings) <= 100:
+                  raise ValueError()
+              rows = []
+              for item in findings:
+                  if not isinstance(item, dict):
+                      raise ValueError()
+                  rule = item.get("RuleID")
+                  path = item.get("File")
+                  commit = item.get("Commit")
+                  line = item.get("StartLine")
+                  if (not isinstance(rule, str) or rule not in RULES
+                      or not isinstance(path, str) or not re.fullmatch(r"[A-Za-z0-9._/-]{1,240}", path)
+                      or path.startswith("/") or ".." in PurePosixPath(path).parts
+                      or ".git" in PurePosixPath(path).parts
+                      or not isinstance(commit, str) or not re.fullmatch(r"[a-f0-9]{40}", commit)
+                      or type(line) is not int or not 1 <= line <= 10_000_000):
+                      raise ValueError()
+                  rows.append({"rule_id": rule, "repository_path": path,
+                               "commit_sha": commit, "line": line,
+                               "classification": RULES[rule]})
+              for row in rows:
+                  print(json.dumps(row, sort_keys=True))
+              print("Finding pattern metadata only; credential validity not established.")
+          except (OSError, ValueError, TypeError, UnicodeError):
+              print("Invalid or non-allowlisted scanner report; no raw details emitted.")
+              raise SystemExit(1) from None
+          PY
+          # Findings remain a failed gate, even when metadata parsing succeeds.
+          exit 1
