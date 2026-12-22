@@ -1082,11 +1082,15 @@ export const contestRoutes: FastifyPluginAsyncZod = async app => {
 
   // ─── Staff routes ──────────────────────────────────────────────────────────
 
+  // This legacy staff console manages global contests only. Club-owned
+  // authoring needs a separately scoped membership/authority path.
   app.get('/staff/all', { preHandler: [app.requireRole(...staffRoles)] }, async () => {
     const contests = await prisma.contest.findMany({
-      orderBy: { startTime: 'desc' },
-      include: {
-        activeManifest: true,
+      where: { ownerClubId: null },
+      orderBy: [{ startTime: 'desc' }, { id: 'asc' }],
+      select: {
+        id: true, slug: true, title: true, status: true, isRated: true,
+        startTime: true, endTime: true, activeManifestId: true,
         _count: { select: { participants: true, contestSubmissions: true } },
       },
     })
@@ -1100,9 +1104,84 @@ export const contestRoutes: FastifyPluginAsyncZod = async app => {
       endTime: c.endTime.toISOString(),
       participantCount: c._count.participants,
       submissionCount: c._count.contestSubmissions,
-      hasManifest: !!c.activeManifest,
+      hasManifest: !!c.activeManifestId,
     }))
   })
+
+  // Do not reuse the public detail route for staff draft authoring. That
+  // route intentionally excludes all drafts and club-owned contests.
+  app.get(
+    '/staff/:id',
+    {
+      schema: { params: idParam },
+      preHandler: [app.requireRole(...staffRoles)],
+    },
+    async request => {
+      const manifestSelect = {
+        id: true, contestId: true, revision: true, manifestHash: true, problems: true,
+      } as const
+      const contest = await prisma.contest.findUnique({
+        where: { id: request.params.id, ownerClubId: null },
+        select: {
+          id: true, slug: true, title: true, description: true, format: true,
+          status: true, startTime: true, endTime: true, freezeAt: true, isRated: true,
+          divisionMin: true, divisionMax: true, capacity: true, activeManifestId: true,
+          activeManifest: { select: manifestSelect },
+          manifests: {
+            where: { status: 'DRAFT' }, orderBy: { revision: 'desc' }, take: 1,
+            select: manifestSelect,
+          },
+        },
+      })
+      if (!contest) throw notFound('CONTEST_NOT_FOUND', 'Contest not found')
+
+      // JSON columns are not a public response schema. Return only the fields
+      // needed by the editor, and never a package, tests, source, private
+      // receipt, author/reviewer identity, or arbitrary persisted JSON keys.
+      const problemMetadata = z.array(z.object({
+        orderIndex: z.number().int().min(0).max(25),
+        label: z.string().regex(/^[A-Z][0-9]?$/),
+        problemId: z.string().uuid(),
+        versionId: z.string().uuid(),
+        points: z.number().int().min(1).max(1000),
+        title: z.string().min(1).max(200),
+      })).max(26)
+      const projectManifest = async (manifest: typeof contest.activeManifest) => {
+        if (!manifest) return null
+        const parsed = problemMetadata.safeParse(manifest.problems)
+        if (!parsed.success || manifest.contestId !== contest.id ||
+            !/^[a-f0-9]{64}$/.test(manifest.manifestHash) || !Number.isSafeInteger(manifest.revision) || manifest.revision<1) {
+          throw notFound('CONTEST_NOT_FOUND', 'Contest not found')
+        }
+        // Historical global manifests can contain incorrectly linked records.
+        // Do not reveal even title/identity metadata from a club-owned version.
+        if (parsed.data.length) {
+          const versions = await prisma.practiceVersion.findMany({
+            where: { id: { in: parsed.data.map(p => p.versionId) }, problem: { ownerClubId: null } },
+            select: { id: true, problemId: true },
+          })
+          const versionMap = new Map(versions.map(v => [v.id, v.problemId]))
+          if (parsed.data.some(p => versionMap.get(p.versionId) !== p.problemId)) {
+            throw notFound('CONTEST_NOT_FOUND', 'Contest not found')
+          }
+        }
+        return {
+          id: manifest.id, revision: manifest.revision, manifestHash: manifest.manifestHash,
+          problems: parsed.data,
+        }
+      }
+      const activeManifest = await projectManifest(contest.activeManifest)
+      const draftManifest = await projectManifest(contest.manifests[0] ?? null)
+      return {
+        id: contest.id, slug: contest.slug, title: contest.title,
+        description: contest.description, format: contest.format, status: contest.status,
+        startTime: contest.startTime.toISOString(), endTime: contest.endTime.toISOString(),
+        freezeAt: contest.freezeAt?.toISOString() ?? null, isRated: contest.isRated,
+        divisionMin: contest.divisionMin, divisionMax: contest.divisionMax, capacity: contest.capacity,
+        activeManifestId: contest.activeManifestId, activeManifest, draftManifest,
+      }
+    }
+  )
 
   // Create contest draft
   app.post(

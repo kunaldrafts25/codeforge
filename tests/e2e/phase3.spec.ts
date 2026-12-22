@@ -1,4 +1,4 @@
-import { expect, test } from '@playwright/test'
+import { expect, test, type Page } from '@playwright/test'
 import { randomBytes } from 'node:crypto'
 import { prisma } from '../../packages/db/src/index'
 import { hashPassword } from '../../apps/api/src/auth/password'
@@ -247,9 +247,21 @@ test('Phase 3 complete contest lifecycle: authoring, registration, real submissi
   expect(createRes.status()).toBe(200)
   await expect(adminPage.getByText(`Contest "${contestTitle}" created successfully!`)).toBeVisible()
 
-  // Select contest from list
-  await adminPage.getByText(contestTitle).first().click()
-  await expect(adminPage.getByText('Contest Problem Manifest')).toBeVisible()
+  // Select the exact keyboard-accessible staff row, not the success notice.
+  const createdContest = await createRes.json()
+  expect(typeof createdContest.id).toBe('string')
+  const selectStaffContest = async (page: Page) => {
+    const detailPromise = page.waitForResponse(r =>
+      new URL(r.url()).pathname === `/api/contests/staff/${createdContest.id}` &&
+      r.request().method() === 'GET'
+    )
+    const row = page.getByRole('button', { name: `Select contest ${contestSlug}`, exact: true })
+    await row.click()
+    expect((await detailPromise).status()).toBe(200)
+    await expect(row).toHaveAttribute('aria-pressed', 'true')
+    await expect(page.getByRole('heading', { name: 'Contest Problem Manifest' })).toBeVisible()
+  }
+  await selectStaffContest(adminPage)
 
   // Draft problem manifest: add Problem A
   await adminPage.getByPlaceholder('e.g. 1a2b3c4d-...').fill(realVersion.problemId)
@@ -284,7 +296,7 @@ test('Phase 3 complete contest lifecycle: authoring, registration, real submissi
 
   // Reviewer visits contest management and selects contest
   await reviewerPage.goto('http://localhost:3001/admin/contests')
-  await reviewerPage.getByText(contestTitle).first().click()
+  await selectStaffContest(reviewerPage)
   await expect(reviewerPage.getByText('Browser Two Sum').first()).toBeVisible()
 
   // Reviewer seals manifest (handle browser confirmation dialog)
@@ -543,7 +555,7 @@ test('Phase 3 complete contest lifecycle: authoring, registration, real submissi
 
   // Admin navigates to contest details in admin panel and finalizes
   await adminPage.goto('http://localhost:3001/admin/contests')
-  await adminPage.getByText(contestTitle).first().click()
+  await selectStaffContest(adminPage)
 
   adminPage.on('dialog', dialog => dialog.accept())
   const finalizePromise = adminPage.waitForResponse(
@@ -599,7 +611,7 @@ test('Phase 3 complete contest lifecycle: authoring, registration, real submissi
 
   // Admin reviews dispute on admin contests page
   await adminPage.goto('http://localhost:3001/admin/contests')
-  await adminPage.getByText(contestTitle).first().click()
+  await selectStaffContest(adminPage)
 
   // Open dispute resolution form
   await expect(adminPage.getByText('Contest Disputes').first()).toBeVisible()

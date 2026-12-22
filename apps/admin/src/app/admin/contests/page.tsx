@@ -4,17 +4,20 @@ import { useCallback, useEffect, useRef, useState } from 'react'
 import { AdminShell } from '@/components/AdminShell'
 import { api } from '@/lib/api'
 
-type Contest = {
+type ContestSummary = {
   id: string
   slug: string
   title: string
-  description: string
-  format: string
   status: string
   startTime: string
   endTime: string
-  freezeAt: string | null
   isRated: boolean
+}
+
+type Contest = ContestSummary & {
+  description: string | null
+  format: string
+  freezeAt: string | null
   divisionMin: number | null
   divisionMax: number | null
   capacity: number
@@ -66,10 +69,11 @@ function getErrorMessage(err: unknown, fallback: string): string {
 }
 
 export default function AdminContestsPage() {
-  const [contests, setContests] = useState<Contest[]>([])
+  const [contests, setContests] = useState<ContestSummary[]>([])
   const [selectedContest, setSelectedContest] = useState<Contest | null>(null)
   const [disputes, setDisputes] = useState<Dispute[]>([])
   const [loading, setLoading] = useState(true)
+  const [selecting, setSelecting] = useState(false)
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
   const [notice, setNotice] = useState('')
@@ -148,7 +152,7 @@ export default function AdminContestsPage() {
   const fetchContests = useCallback(async () => {
     try {
       setLoading(true)
-      const res = await api.get('/contests')
+      const res = await api.get('/contests/staff/all')
       setContests(res.data)
     } catch (err: unknown) {
       setError(getErrorMessage(err, 'Failed to load contests'))
@@ -161,11 +165,15 @@ export default function AdminContestsPage() {
     void fetchContests()
   }, [fetchContests])
 
-  const selectContest = async (c: Contest) => {
+  const selectContest = async (c: ContestSummary, preserveNotice = false) => {
     setError('')
-    setNotice('')
+    if (!preserveNotice) setNotice('')
+    setSelecting(true)
+    setSelectedContest(null)
+    setManifestProblems([])
+    setDisputes([])
     try {
-      const res = await api.get(`/contests/${c.slug}`)
+      const res = await api.get(`/contests/staff/${c.id}`)
       setSelectedContest(res.data)
       const displayManifest = res.data.draftManifest ?? res.data.activeManifest
       if (displayManifest?.problems) {
@@ -181,7 +189,12 @@ export default function AdminContestsPage() {
         setDisputes([])
       }
     } catch (err: unknown) {
+      setSelectedContest(null)
+      setManifestProblems([])
+      setDisputes([])
       setError(getErrorMessage(err, 'Failed to fetch contest details'))
+    } finally {
+      setSelecting(false)
     }
   }
 
@@ -255,7 +268,7 @@ export default function AdminContestsPage() {
         problems: manifestProblems,
       })
       setNotice('Draft manifest saved successfully')
-      await selectContest(selectedContest)
+      await selectContest(selectedContest, true)
     } catch (err: unknown) {
       setError(getErrorMessage(err, 'Failed to save manifest draft'))
     } finally {
@@ -283,7 +296,7 @@ export default function AdminContestsPage() {
       setNotice(
         `Manifest sealed successfully! Hash: ${selectedContest.draftManifest?.manifestHash}`
       )
-      await selectContest(selectedContest)
+      await selectContest(selectedContest, true)
       await fetchContests()
     } catch (err: unknown) {
       setError(getErrorMessage(err, 'Failed to seal manifest'))
@@ -309,7 +322,7 @@ export default function AdminContestsPage() {
       setNotice(
         `Contest finalized successfully! Processed participants: ${result.participantsCount ?? 'all eligible'}`
       )
-      await selectContest(selectedContest)
+      await selectContest(selectedContest, true)
       await fetchContests()
     } catch (err: unknown) {
       setError(getErrorMessage(err, 'Failed to finalize contest'))
@@ -386,7 +399,7 @@ export default function AdminContestsPage() {
       setNotice(
         `Replay completed across ${result.replayedContestsCount ?? 'all affected'} contests!`
       )
-      await selectContest(selectedContest)
+      await selectContest(selectedContest, true)
       await fetchContests()
     } catch (err: unknown) {
       setError(getErrorMessage(err, 'Failed to execute replay'))
@@ -598,16 +611,20 @@ export default function AdminContestsPage() {
                 {contests.map(c => {
                   const isSelected = selectedContest?.id === c.id
                   return (
-                    <div
+                    <button
                       key={c.id}
+                      type="button"
+                      aria-label={`Select contest ${c.slug}`}
+                      aria-pressed={isSelected}
+                      disabled={busy || selecting}
                       onClick={() => void selectContest(c)}
-                      className={`p-3 rounded-lg border text-sm cursor-pointer transition-colors ${
+                      className={`w-full text-left p-3 rounded-lg border text-sm transition-colors focus-visible:outline focus-visible:outline-2 focus-visible:outline-primary disabled:opacity-60 ${
                         isSelected
                           ? 'border-primary bg-primary/10'
                           : 'border-border hover:bg-muted/50'
                       }`}
                     >
-                      <div className="flex items-center justify-between mb-1">
+                      <span className="flex items-center justify-between mb-1">
                         <span className="font-semibold text-foreground truncate">{c.title}</span>
                         <span
                           className={`text-xs px-2 py-0.5 rounded font-mono font-medium ${
@@ -620,12 +637,12 @@ export default function AdminContestsPage() {
                         >
                           {c.status}
                         </span>
-                      </div>
-                      <div className="text-xs text-muted-foreground">
+                      </span>
+                      <span className="block text-xs text-muted-foreground">
                         {new Date(c.startTime).toLocaleDateString()} &bull;{' '}
                         {c.isRated ? 'Rated' : 'Unrated'}
-                      </div>
-                    </div>
+                      </span>
+                    </button>
                   )
                 })}
               </div>
@@ -636,8 +653,7 @@ export default function AdminContestsPage() {
           <div className="lg:col-span-2 space-y-6">
             {!selectedContest ? (
               <div className="bg-card border border-border rounded-xl p-12 text-center text-muted-foreground">
-                Select a contest from the list to author manifest, manage status, finalize, or
-                resolve disputes.
+                {selecting ? 'Loading contest details...' : 'Select a contest from the list to author manifest, manage status, finalize, or resolve disputes.'}
               </div>
             ) : (
               <div className="space-y-6">
