@@ -1,8 +1,7 @@
 # One reviewed branch-only public-repository qualification. No user secrets,
 # artifact/cache storage, manual dispatch, PR jobs, deployment or publishing.
-# Stage 9: normal checks for standings UI and telemetry types, focused legacy
-# browser, plus actual 100-submission Phase 3 API restore and mandatory browser.
-# Prior distinct 1000-job capacity and representative 48-table restore retained.
+# Stage 10: normal checks for secure login readiness and focused actual legacy
+# browser. Prior exact full Phase 3 API/restore/browser remains separately recorded.
 name: Campus test-only qualification
 on:
   push:
@@ -13,7 +12,7 @@ permissions:
   contents: read
 
 concurrency:
-  group: campus-standings-legacy-phase3-qualification
+  group: campus-auth-readiness-legacy-qualification
   cancel-in-progress: false
 
 env:
@@ -126,46 +125,3 @@ jobs:
       - name: Focused actual Phase 1 browser on fresh migrated local DB, no judge
         shell: bash
         run: CODEFORGE_PHASE1_LEGACY_BROWSER_FIXTURE=1 bash scripts/verify-phase1-legacy-browser.sh
-
-  phase3-api-browser-restore:
-    if: ${{ github.event_name == 'push' && github.repository == 'kunaldrafts25/codeforge' && github.ref == 'refs/heads/develop/codeforge-campus' }}
-    runs-on: ubuntu-24.04
-    timeout-minutes: 90
-    steps:
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
-        with:
-          persist-credentials: false
-      - uses: pnpm/action-setup@b906affcce14559ad1aafd4ab0e942779e9f58b1 # v4
-        with:
-          version: '9.0.0'
-          run_install: false
-      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
-        with:
-          node-version: '20'
-      - run: pnpm install --frozen-lockfile
-      - run: pnpm exec playwright install --with-deps chromium
-      - name: Actual contest API, 100 fixed queued submissions, recovery, browser and restore
-        shell: bash
-        run: |
-          set -euo pipefail
-          unset FORGE_JUDGE_ENGINE FORGE_TOOLCHAIN_IMAGE
-          archive=''
-          cleanup() {
-            local engine="${FORGE_JUDGE_ENGINE:-}"
-            if [[ "$engine" =~ ^codeforge-p2-engine-[0-9a-f]{24}$ ]]; then
-              if [[ "$(docker inspect --format '{{index .Config.Labels "codeforge.disposable"}}' "$engine" 2>/dev/null || true)" == phase2-judge ]]; then
-                docker rm -fv "$engine" >/dev/null
-              fi
-            fi
-            if [[ "$archive" =~ ^/tmp/codeforge-toolchain-[A-Za-z0-9]+\.tar$ ]]; then
-              rm -f -- "$archive"
-            fi
-          }
-          trap cleanup EXIT
-          # The checked-in setup uses an isolated disposable privileged control
-          # plane only, not a host Docker bind or privileged candidate.
-          source scripts/setup-judge.sh
-          # No fixture reduction or skip flag. The checked-in driver creates
-          # its own random loopback database and local synthetic credentials.
-          bash scripts/verify-phase3-judge.sh
-
