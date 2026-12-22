@@ -355,13 +355,35 @@ test('Phase 3 complete contest lifecycle: authoring, registration, real submissi
   await page3.getByRole('button', { name: 'Sign In', exact: true }).click()
   expect((await comp3LoginPromise).status()).toBe(200)
 
-  // Competitor 1 discovers contest on listing page
+  // Competitor 1 discovers a scheduled, sealed contest on the Upcoming tab.
+  // The default Live Now tab deliberately contains RUNNING contests only.
+  const listingPromise = page1.waitForResponse(response => {
+    const url = new URL(response.url())
+    return url.origin === 'http://localhost:5000' && url.pathname === '/api/contests' &&
+      response.request().method() === 'GET'
+  })
   await page1.goto('http://localhost:3000/contests')
-  await expect(page1.getByText('Competitive Contests')).toBeVisible()
-  await expect(page1.getByText(contestTitle).first()).toBeVisible()
+  await expect(page1.getByRole('heading', { name: 'Competitive Contests' })).toBeVisible()
+  const listingResponse = await listingPromise
+  expect(listingResponse.status()).toBe(200)
+  const publicRows = (await listingResponse.json()) as Array<{
+    id: string; slug: string; title: string; status: string
+  }>
+  const listed = publicRows.find(row => row.id === createdContest.id)
+  // Report only bounded expected public card fields, not the entire response.
+  expect(listed && { id: listed.id, slug: listed.slug, title: listed.title, status: listed.status })
+    .toEqual({ id: createdContest.id, slug: contestSlug, title: contestTitle, status: 'SCHEDULED' })
+  const upcoming = page1.getByRole('button', { name: /^upcoming\b/i })
+  await upcoming.click()
+  await expect(upcoming).toHaveAttribute('aria-pressed', 'true')
+  const contestCard = page1.getByRole('link').filter({
+    has: page1.getByRole('heading', { name: contestTitle, exact: true }),
+  })
+  await expect(contestCard).toHaveAttribute('href', `/contests/${contestSlug}`)
 
-  // Competitor 1 registers
-  await page1.goto(`http://localhost:3000/contests/${contestSlug}`)
+  // Competitor 1 registers via the actual public listing card.
+  await contestCard.click()
+  await expect(page1).toHaveURL(`http://localhost:3000/contests/${contestSlug}`)
   await expect(page1.getByText(contestTitle).first()).toBeVisible()
   const regPromise1 = page1.waitForResponse(
     r => r.url().includes('/register') && r.request().method() === 'POST'
