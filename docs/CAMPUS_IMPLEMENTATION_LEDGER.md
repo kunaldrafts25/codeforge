@@ -18,3 +18,16 @@ Baseline:
 | Integration | develop/codeforge-campus | separate review branch |
 
 Release gates: real judge isolation and application startup, immutable package + independent verified oracle and hidden test quality, tenant-scoped ownership and embargo, authoritative server timing/scoring and rejudge recovery, source-bound accessibility/E2E, actual capacity and restore, provider terms and approved campus infrastructure, consented pilot. All remain open until independently evidenced. Unsupported features show unavailable, never fake scores or public "success". Daily challenges come from prevalidated bank, points/streak/rank computed from authoritative real results, no addictive or misleading mechanics. Model outputs untrusted drafts; no automatic publish until qualified deterministic approval policy. Infrastructure and funding capped; no paid/hosted CI without separate verified authorization. No deployment or official customer claim by committing this file.
+
+
+## Development integration checkpoint — 22 December 2026 UTC
+
+- 65abdd06c6d03e615bbad214a85b5d233974e875 — real Fastify 5.8.5 and Socket.IO 4.8.3 focused startup/shutdown, 6/6 tests. Old lifecycle error reproduced; correct hook order and partial cleanup pass. Top-level package integrity matches pinned lock; full monorepo/judge not yet verified.
+- fd37b93a9cb1bed3b8df2d0a7a868cdb4d04ba08 — 13 native Node tests, bounded original coding and aptitude templates, independent deterministic oracles, known mutation coverage, daily candidate selector, DRAFT_ONLY.
+- a50d605aac9819c4ab4df5baaad9003e2864b19d — 12 tests with actual locked Zod 3.25.76 and shared schema source. Public-shaped review projection excludes hidden answers and release-bank authority remains unverified.
+- 8a2e4d25b208c9348c7a236c07475904cfb4b5d9 — 9 pure authority tests and native PG16 synthetic migration constraints. Immutable roots and scope, revoked membership, draft/scoped listing; clubs disabled. Full API scope/embargo/quotas and activation gates remain.
+- 6688cc8e8c1e0374dad4899b91af261376b05629 — all ten exact migration SQL files on PG16.16, vector 0.8.7 and pg_trgm 1.6, two native restore rehearsals; 45 tables / 33 synthetic row fingerprints matched, canonical schema matched independently. All disposable clusters stopped. Not proof of Prisma migration journal, full app runtime or production judge.
+- 36632f031f43553c397cf4ae4f79ac41c7f1872b — 12 native tests of bounded personal earned-progress projection: once per qualifying activity, UTC daily assignments/streak, corrections/revoked attempts/retries. No live award or rank inferred; existing contest rating ledger stays authoritative.
+- UI candidate 8661194a588e14ed64630866fdcead75f1a07c86 separate branch; real UI projection and contrast checks, full Next browser validation pending pinned dependency install. Not integrated yet.
+
+Integrated head before this note: 8ed8fc0471014d8a47b37c944f830e15433ce8b3. Each integration retained exact candidate parent, source metadata comparison and no path conflicts; full combined-source tests remain pending. No hosted CI, live code execution, student accounts, public launch or paid resources. Source repository remains public; keep safe synthetic fixtures only.
