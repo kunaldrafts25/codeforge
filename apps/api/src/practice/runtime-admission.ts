@@ -40,8 +40,9 @@ export function validRuntimeCertificate(value: unknown, now: Date): boolean {
       policy.supervisorHash !== pinnedSupervisor || policy.harnessHash !== pinnedHarness ||
       policy.checkerHash !== pinnedChecker ||
       typeof policy.versions !== 'string' || policy.versions.length > 4096 ||
-      !['12.2.0', 'Python 3.11.2', 'javac 17.0.20.1', 'v22.20.0'].every(v =>
-        (policy.versions as string).includes(v))) return false
+      !['12.2.0', 'Python 3.11.2', 'v22.20.0'].every(v =>
+        (policy.versions as string).includes(v)) ||
+      !/(?:^|\s)javac 17\.0\.21\.1(?:\s|$)/.test(policy.versions)) return false
   // All policy fields have been checked as strings. This is the same canonical
   // sorted serialization used by the verified worker when hashing its policy.
   const canonical = JSON.stringify(Object.fromEntries(keys.map(key => [key, policy[key]])))

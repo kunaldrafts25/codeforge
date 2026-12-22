@@ -6,7 +6,7 @@ const policy = {
   image:'sha256:'+'a'.repeat(64),
   runtimeHash:'88a87d5d6d06160d4c144f51f95ec6dd6fe0fc6b02697eb877876683c5b57a91',
   supervisorHash:'3d65a10fc142a500f3d01b91eec6234f4f85041e32914eac149995c68c829a29',harnessHash:'0abe437751202203f2f11b0c700177830fa69d5d393506762d7272d5012b8bee',checkerHash:'e734506dc12395d3722314a7d5e12d3bae74b15f82279a3f0a9151a85ff0506b',
-  versions:'12.2.0 Python 3.11.2 javac 17.0.20.1 v22.20.0',
+  versions:'12.2.0 Python 3.11.2 javac 17.0.21.1 v22.20.0',
   version:'p2-resident-memory-heap-headroom-typed-checkers-names-2',
 }
 describe('execution admission with mocked persistence, no judge process',()=>{

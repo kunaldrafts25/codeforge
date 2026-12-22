@@ -64,7 +64,7 @@ export async function verifyBoundary(): Promise<{
   if (
     !versions.includes('12.2.0') ||
     !versions.includes('Python 3.11.2') ||
-    !versions.includes('javac 17.0.20.1') ||
+    !/(?:^|\s)javac 17\.0\.21\.1(?:\s|$)/.test(versions) ||
     !versions.includes('v22.20.0')
   )
     throw new Error('Toolchain version mismatch')

@@ -597,7 +597,7 @@ const executionPolicy = {
   supervisorHash: '3d65a10fc142a500f3d01b91eec6234f4f85041e32914eac149995c68c829a29',
   harnessHash: '0abe437751202203f2f11b0c700177830fa69d5d393506762d7272d5012b8bee',
   checkerHash: 'e734506dc12395d3722314a7d5e12d3bae74b15f82279a3f0a9151a85ff0506b',
-  versions: 'g++ 12.2.0\nPython 3.11.2\njavac 17.0.20.1\nv22.20.0\n',
+  versions: 'g++ 12.2.0\nPython 3.11.2\njavac 17.0.21.1\nv22.20.0\n',
   version: 'p2-resident-memory-heap-headroom-typed-checkers-names-2',
 }
 const fixtureHeartbeatAt = new Date()

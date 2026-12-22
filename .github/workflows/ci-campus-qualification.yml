@@ -1,5 +1,6 @@
 # One reviewed branch-only public-repository qualification. No user secrets,
 # artifact/cache storage, manual dispatch, PR jobs, deployment or publishing.
+# Requalify the refreshed, exact JDK and Alpine signed-repository pins.
 name: Campus test-only qualification
 on:
   push:

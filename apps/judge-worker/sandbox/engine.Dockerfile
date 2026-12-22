@@ -1,7 +1,7 @@
 # Trusted disposable control plane only. No host socket/mount or API secrets.
 ARG ENGINE_BASE=docker:28.5.1-dind@sha256:ea9d20492ca1caaaba78e68453433895d256173c79281756e88b745647fcbcfd
 FROM ${ENGINE_BASE}
-RUN apk add --no-cache curl=8.14.1-r3 zstd=1.5.7-r0 tar=1.35-r3 python3=3.12.15-r0
+RUN apk add --no-cache curl=8.14.1-r4 zstd=1.6.0-r1 tar=1.35-r3 python3=3.12.16-r0
 RUN curl -fsSL https://storage.googleapis.com/gvisor/releases/release/20260928.0/x86_64/gvisor.tar.zstd -o /tmp/gvisor.tar.zstd \
  && echo '4ce35ca83aef7f96b06cde668e0b23aa98b05aa1829508e974196c2a1e02786c95f5bf79315fd7ddcfd88fe7a00f083ed8053e25eff7673d28d5256440caae8b  /tmp/gvisor.tar.zstd' | sha512sum -c - \
  && tar --zstd -xf /tmp/gvisor.tar.zstd -C /usr/local/bin \
