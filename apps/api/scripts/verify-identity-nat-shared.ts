@@ -59,8 +59,8 @@ async function main() {
     const cookies=await Promise.all(users.map(user=>session(user)))
     const { createSharedNatFixtureStore,sharedNatFixturePrefix }=await import('../src/observability/nat-shared-fixture-store.js')
     const { verifyAccessToken }=await import('../src/auth/tokens.js')
-    const connectControl=async()=>{
-      const client=new Redis({host:'127.0.0.1',port,username:'control',password:controlPassword,
+    const connectControl=async(targetPort=port)=>{
+      const client=new Redis({host:'127.0.0.1',port:targetPort,username:'control',password:controlPassword,
         lazyConnect:true,enableOfflineQueue:false,autoResendUnfulfilledCommands:false,
         maxRetriesPerRequest:0,retryStrategy:()=>null,connectTimeout:1000,commandTimeout:2000,
         enableReadyCheck:false,disableClientInfo:true})
@@ -228,27 +228,55 @@ async function main() {
       await control.del(absent.prefix+'epoch')
       await assert.rejects(absent.a.budget.consume('detail','synthetic-epoch',3))
       await assert.rejects(absent.b.budget.consume('detail','synthetic-epoch',3))
-      phase='timeout-outage-restart'
-      await control.call('CLIENT','PAUSE','1300','ALL')
+      console.log('PASS: both clients deny absent epoch')
+      phase='pause-command'
+      assert.equal(await control.call('CLIENT','PAUSE','1300','ALL'),'OK')
+      console.log('PASS: isolated Redis pause acknowledged')
+      phase='pause-timeout-http'
       const timeoutResults=await Promise.all([one.inject({method:'GET',url:routes[1]!,remoteAddress:'198.51.100.20',headers:{cookie:cookies[8]!}}),
         two.inject({method:'GET',url:routes[1]!,remoteAddress:'198.51.100.21',headers:{cookie:cookies[9]!}})])
+      console.log(JSON.stringify({checkpoint:'paused-http',statuses:timeoutResults.map(r=>r.statusCode)}))
       assert(timeoutResults.every(r=>r.statusCode===503))
+      phase='resumed-latch'
       await new Promise(resolve=>setTimeout(resolve,1400))
-      assert.equal((await inject(routes[1]!,'198.51.100.22',cookies[8]!)).statusCode,503)
+      const resumed=await inject(routes[1]!,'198.51.100.22',cookies[8]!)
+      console.log(JSON.stringify({checkpoint:'resumed-latch',status:resumed.statusCode}))
+      assert.equal(resumed.statusCode,503)
       // Restart only the exact wrapper-generated local project Redis service.
       control.disconnect()
       const root=fileURLToPath(new URL('../../../',import.meta.url))
       const args=['compose','-p',project,'-f','docker-compose.phase2.yml','-f','docker-compose.nat-shared.yml']
+      phase='restart-service'
       execFileSync('docker',[...args,'restart','redis'],{cwd:root,stdio:'ignore',timeout:60_000})
+      console.log('PASS: exact disposable Redis service restart exited successfully')
+      phase='restart-health'
       execFileSync('docker',[...args,'up','-d','--wait','redis'],{cwd:root,stdio:'ignore',timeout:60_000})
-      control=await connectControl()
+      console.log('PASS: restarted disposable Redis service healthy')
+      phase='restart-loopback-port'
+      // A dynamic host port can change upon container restart. Discover only
+      // the exact guarded service; the original clients remain latched and
+      // are never reconnected or reconfigured.
+      const address=execFileSync('docker',[...args,'port','redis','6379'],{cwd:root,encoding:'utf8',timeout:5_000,stdio:['ignore','pipe','ignore']}).trim()
+      const matched=/^127\.0\.0\.1:([0-9]+)$/.exec(address)
+      const restartPort=Number(matched?.[1])
+      assert(matched&&Number.isInteger(restartPort)&&restartPort>=1024&&restartPort<=65535)
+      console.log(JSON.stringify({checkpoint:'restart-loopback',portChanged:restartPort!==port}))
+      phase='restart-new-control'
+      control=await connectControl(restartPort)
+      phase='restart-epoch'
       assert.equal(await control.get(shared.prefix+'epoch'),null)
-      const newClient=await createSharedNatFixtureStore(shared.config);stores.push(newClient)
+      console.log('PASS: restarted service has no old epoch')
+      phase='restart-fresh-client'
+      process.env.CODEFORGE_NAT_REDIS_PORT=String(restartPort)
+      const newClient=await createSharedNatFixtureStore({...shared.config,port:restartPort});stores.push(newClient)
       await assert.rejects(newClient.budget.consume('detail','synthetic-restart',3))
-      for(const app of apps) {
-        assert.equal((await app.inject({method:'GET',url:routes[1]!,remoteAddress:'198.51.100.23',
-          headers:{cookie:cookies[8]!}})).statusCode,503)
-      }
+      assert.equal(await control.get(shared.prefix+'epoch'),null)
+      console.log('PASS: newly connected client denies absent epoch without creating it')
+      phase='restart-old-clients'
+      const oldStatuses=await Promise.all(apps.map(async app=>(await app.inject({method:'GET',url:routes[1]!,remoteAddress:'198.51.100.23',
+        headers:{cookie:cookies[8]!}})).statusCode))
+      console.log(JSON.stringify({checkpoint:'old-clients-after-restart',statuses:oldStatuses}))
+      assert(oldStatuses.every(status=>status===503))
       console.log('PASS: missing epoch, actual pause/timeout, resumed server and lost-state restart all fail closed; no retry or fallback')
     } finally {
       await Promise.all(apps.map(app=>app.close()))
