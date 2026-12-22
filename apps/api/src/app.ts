@@ -32,11 +32,14 @@ import { practiceRoutes } from './routes/practice.js'
 import { createRateTelemetry } from './observability/rate-telemetry.js'
 import { createIdentityRateShadow, disabledIdentityShadow } from './observability/identity-rate-shadow.js'
 
-import { assertNatFixtureGuard, createNatFixtureAdmission } from './observability/nat-fixture-admission.js'
+import { assertNatFixtureGuard, createNatFixtureAdmission, type NatFixtureAdmissionOptions } from './observability/nat-fixture-admission.js'
 
-export async function buildApp(options: { natFixtureExperiment?: true } = {}) {
+export async function buildApp(options: { natFixtureExperiment?: true; natFixtureAdmission?: NatFixtureAdmissionOptions } = {}) {
   if(options.natFixtureExperiment) assertNatFixtureGuard()
-  const experiment=options.natFixtureExperiment?createNatFixtureAdmission():null
+  if(options.natFixtureAdmission && (!options.natFixtureExperiment || process.env.CODEFORGE_NAT_SHARED!=='1')) {
+    throw new Error('Shared admission options restricted to explicit disposable fixture')
+  }
+  const experiment=options.natFixtureExperiment?createNatFixtureAdmission(options.natFixtureAdmission):null
   const config = loadConfig()
 
   if (config.SENTRY_DSN) {

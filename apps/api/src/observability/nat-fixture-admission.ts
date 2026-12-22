@@ -18,6 +18,12 @@ export function assertNatFixtureGuard() {
   }
 }
 
+export interface NatFixtureBudget { consume(scope:string,id:string,limit:number):Promise<boolean> }
+export interface NatFixtureAdmissionOptions {
+  budget?:NatFixtureBudget
+  afterEarlyVerification?:()=>Promise<void>
+}
+
 type Group = 'detail' | 'status' | 'standings'
 const group = (request: FastifyRequest): Group | undefined => {
   if (request.method !== 'GET') return
@@ -35,7 +41,7 @@ const LIMITS:Record<Group,number>={detail:30,status:60,standings:12}
 /** Process-only, bounded measurement prototype. Not shared atomic storage.
  * Synchronous check-and-consume does not yield; errors/capacity fail closed.
  * No raw IP, cookie or user identifiers retained in bucket keys. */
-export function createNatFixtureAdmission() {
+export function createNatFixtureAdmission(options:NatFixtureAdmissionOptions={}) {
   const key=randomBytes(32)
   const entries=new Map<string,{count:number;expires:number}>()
   const allowed=new WeakMap<FastifyRequest,string>()
@@ -59,9 +65,9 @@ export function createNatFixtureAdmission() {
     bucket.count++
     return true
   }
-  function requireBudget(reply:FastifyReply,scope:string,id:string,limit:number,code:string) {
+  async function requireBudget(reply:FastifyReply,scope:string,id:string,limit:number,code:string) {
     let accepted:boolean
-    try { accepted=consume(scope,id,limit) }
+    try { accepted=options.budget?await options.budget.consume(scope,id,limit):consume(scope,id,limit) }
     catch { throw new HttpError(503,'FIXTURE_ADMISSION_UNAVAILABLE','Experimental admission unavailable') }
     if(!accepted) {
       reply.header('retry-after','60')
@@ -87,19 +93,20 @@ export function createNatFixtureAdmission() {
     if(!routeGroup) return
     // This coarse budget is before cryptography and database lookup; it is
     // additive, and never replaces the original IP cap for unverified actors.
-    requireBudget(reply,'peer',request.ip,1000,'FIXTURE_COARSE_LIMIT')
+    await requireBudget(reply,'peer',request.ip,1000,'FIXTURE_COARSE_LIMIT')
     const actor=tentativeActor(request)
     if(!actor) return // Existing original IP cap and normal auth apply.
     // Verified signature supplies a DENY-ONLY key; never admission authority.
-    requireBudget(reply,'tentative',actor,120,'FIXTURE_TENTATIVE_LIMIT')
+    await requireBudget(reply,'tentative',actor,120,'FIXTURE_TENTATIVE_LIMIT')
     await readUserFromCookie(request)
     const verified=request.user?.id
     // Do not carry early identity into regular fresh auth. The normal plugin
     // must authenticate again before any handler can run.
     delete request.user
     if(!verified||verified!==actor) return
-    requireBudget(reply,routeGroup,verified,LIMITS[routeGroup],'FIXTURE_ACCOUNT_LIMIT')
+    await requireBudget(reply,routeGroup,verified,LIMITS[routeGroup],'FIXTURE_ACCOUNT_LIMIT')
     allowed.set(request,verified)
+    if(options.afterEarlyVerification) await options.afterEarlyVerification()
   }
   function skipOriginalIpForVerifiedRead(request:FastifyRequest) {
     return allowed.has(request)

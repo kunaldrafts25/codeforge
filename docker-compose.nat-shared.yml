@@ -1,0 +1,24 @@
+services:
+  redis:
+    # Docker Hub official linux/amd64 image; Registry manifest bytes verified
+    # against Docker-Content-Digest on 2026-12-22.
+    image: redis:7.4.7-alpine@sha256:b9f6cf0cab55fdd102fd2182deeae150457943d33439d18c6e2fc5666d3228c1
+    platform: linux/amd64
+    command: ['redis-server','/etc/redis/redis.conf']
+    environment:
+      REDISCLI_AUTH: ${CODEFORGE_NAT_REDIS_CONTROL_PASSWORD:?Disposable control password required}
+    ports:
+      - '127.0.0.1::6379'
+    volumes:
+      - '${CODEFORGE_NAT_REDIS_CONFIG:?Fixture config required}/redis.conf:/etc/redis/redis.conf:ro'
+      - '${CODEFORGE_NAT_REDIS_CONFIG:?Fixture config required}/users.acl:/etc/redis/users.acl:ro'
+    tmpfs:
+      - /data:size=64m
+    mem_limit: 128m
+    cpus: 1
+    pids_limit: 64
+    healthcheck:
+      test: ['CMD-SHELL','redis-cli --user control ping | grep -qx PONG']
+      interval: 2s
+      timeout: 3s
+      retries: 30
