@@ -40,11 +40,32 @@ Apply the full migration chain to a new isolated PostgreSQL database named
 The fixture rolls back all rows and checks that rollback. It injects synthetic
 metadata solely to exercise data constraints; it neither creates actual
 reviewed packages nor proves any judge execution. Also run Prisma validation
-and generation for the modified schema. No SQL execution, runtime, paid CI,
-external DB or deployment is claimed by this source-only branch.
+and generation for the modified schema. The subsequent local verification receipt below records actual isolated SQL
+execution, without any runtime, paid CI, external DB, or deployment claim.
 
 Before activation, introduce exact server transactions (including authenticated
 authority, verified worker runtime and real accepted jobs), bounded complete
 history including legacy and new rows, server-side public projection,
 independent security review, and end-to-end tests of concurrent scheduling,
 day boundaries, policy changes, revocation and outage behavior.
+
+
+## Local isolated migration verification receipt (December 22, 2026)
+
+Verified exact development commit
+`bf424e802ea8d0692ee678fc2c74fce4710b208f` with the pinned Prisma 5.22.0
+toolchain and local PostgreSQL 16.16:
+
+- Prisma schema validation passed.
+- Fresh disposable database `codeforge_daily_fixture`: Prisma migrate
+  deploy applied all **11 migrations** successfully, and migration status
+  reported the database schema up to date.
+- Actual `daily_assignment_foundation.sql` fixture completed with exit code
+  **0**, including its explicit post-rollback empty-table proof.
+- Prisma client generation/typecheck remain pending; do not claim them
+  from this receipt.
+
+This confirms the schema and exercised SQL invariants in a local synthetic
+fixture only. It does not qualify a real problem bank, a judge, application
+authorization or serving. No legacy content was migrated, no assignment was
+activated, and no production deployment or hosted CI occurred.
