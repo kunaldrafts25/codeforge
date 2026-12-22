@@ -12,7 +12,7 @@ interface Contest {
   slug: string
   title: string
   description: string
-  format: string
+  format?: string
   startTime: string
   endTime: string
   freezeAt: string | null
@@ -28,17 +28,21 @@ interface Contest {
 export default function ContestsPage() {
   const [contests, setContests] = useState<Contest[]>([])
   const [loading, setLoading] = useState(true)
+  const [error, setError] = useState('')
   const [tab, setTab] = useState<'running' | 'upcoming' | 'past'>('running')
 
   useEffect(() => {
-    fetchContests()
+    void fetchContests()
   }, [])
 
   const fetchContests = async () => {
     try {
+      setLoading(true)
+      setError('')
       const res = await api.get('/contests')
       setContests(res.data)
     } catch (err) {
+      setError('Contest availability could not be loaded. Try again.')
       logger.error('Failed to fetch contests:', err)
     } finally {
       setLoading(false)
@@ -46,15 +50,8 @@ export default function ContestsPage() {
   }
 
   const getContestCategory = (c: Contest): 'running' | 'upcoming' | 'past' => {
-    const now = new Date().getTime()
-    const start = new Date(c.startTime).getTime()
-    const end = new Date(c.endTime).getTime()
-    if (c.status === 'RUNNING' || (now >= start && now < end && c.status !== 'CANCELLED')) {
-      return 'running'
-    }
-    if (now < start && c.status !== 'CANCELLED') {
-      return 'upcoming'
-    }
+    if (c.status === 'RUNNING') return 'running'
+    if (c.status === 'SCHEDULED') return 'upcoming'
     return 'past'
   }
 
@@ -62,7 +59,7 @@ export default function ContestsPage() {
 
   const getTimeRemaining = (startTime: string) => {
     const diff = new Date(startTime).getTime() - Date.now()
-    if (diff <= 0) return 'In Progress'
+    if (diff <= 0) return 'Awaiting start'
 
     const days = Math.floor(diff / (1000 * 60 * 60 * 24))
     const hours = Math.floor((diff % (1000 * 60 * 60 * 24)) / (1000 * 60 * 60))
@@ -97,6 +94,8 @@ export default function ContestsPage() {
           return (
             <button
               key={t}
+              type="button"
+              aria-pressed={tab === t}
               onClick={() => setTab(t)}
               className={cn(
                 'px-4 py-2 rounded-lg text-sm font-medium transition-colors capitalize flex items-center gap-2',
@@ -106,16 +105,21 @@ export default function ContestsPage() {
               )}
             >
               {t === 'running' ? 'Live Now' : t}
-              <span className="text-xs px-1.5 py-0.5 rounded-full bg-background/20 font-mono">
-                {count}
-              </span>
+              {!loading && !error ? (
+                <span className="text-xs px-1.5 py-0.5 rounded-full bg-background/20 font-mono">{count}</span>
+              ) : null}
             </button>
           )
         })}
       </div>
 
       {loading ? (
-        <div className="text-center py-16 text-muted-foreground">Loading contests...</div>
+        <div className="text-center py-16 text-muted-foreground" role="status">Loading contests...</div>
+      ) : error ? (
+        <div className="text-center py-16 bg-card border border-border rounded-xl">
+          <p role="alert" className="text-muted-foreground">{error}</p>
+          <button type="button" onClick={() => void fetchContests()} className="mt-4 px-4 py-2 rounded-lg border border-border font-medium">Retry contests</button>
+        </div>
       ) : filtered.length === 0 ? (
         <div className="text-center py-16 bg-card border border-border rounded-xl">
           <p className="text-muted-foreground">
@@ -152,9 +156,9 @@ export default function ContestsPage() {
                           Unrated
                         </span>
                       )}
-                      <span className="text-xs px-2 py-0.5 rounded font-mono font-medium uppercase bg-secondary text-secondary-foreground">
-                        {contest.format}
-                      </span>
+                      {contest.format ? (
+                        <span className="text-xs px-2 py-0.5 rounded font-mono font-medium uppercase bg-secondary text-secondary-foreground">{contest.format}</span>
+                      ) : null}
                     </div>
 
                     <p className="text-sm text-muted-foreground line-clamp-2">
