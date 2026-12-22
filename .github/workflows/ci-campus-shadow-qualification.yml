@@ -3,7 +3,7 @@
 # Stage: practice workspace, run/result semantics and existing learner regressions.
 # No actual campus fairness claim. Separate existing scanner lane is unchanged.
 # A successful run qualifies these tests only; not a release/security clearance.
-name: Campus practice workspace test-only qualification
+name: Campus assessment result test-only qualification
 on:
   push:
     branches: ['develop/codeforge-campus']
@@ -131,3 +131,4 @@ jobs:
           node apps/web/scripts/verify-student-hub-ui.mjs
           node apps/web/scripts/verify-contest-discovery-ui.mjs
           node apps/web/scripts/verify-practice-workspace-ui.mjs
+          node apps/web/scripts/verify-assessment-result-ui.mjs
