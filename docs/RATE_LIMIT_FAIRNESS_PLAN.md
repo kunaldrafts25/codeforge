@@ -111,3 +111,98 @@ qualification; they are **not enabled** by this stage.
 
 Relevant primary plugin docs: https://github.com/fastify/fastify-rate-limit
 (custom hook/key/group/store and retry headers).
+
+
+## Stage 2 candidate: authenticated identity shadow only
+
+`CODEFORGE_IDENTITY_RATE_SHADOW` is an explicit `0` / `1` setting,
+default **0**. It does not enforce anything: enabling the observer does not
+modify the existing IP 100/minute, route-specific authentication ceilings,
+account lock, CSRF, authorization, queue cap, idempotency, request/response
+headers, error code, or `skipOnError` behavior. Do not turn it on for a
+production deployment without review.
+
+The optional observer runs after the existing verified access-cookie / fresh
+session and user preHandler, and after global CSRF protection, before
+route-level authorization/mutation. No self-asserted identity, raw IP,
+forwarded header, token, email, slug, request path/query or request payload is
+read or retained. Only the verified user ID and Fastify-registered method/route
+template select one fixed group (status poll, standings, general read, candidate
+mutation, staff, auth or unmatched). The actor on an auth route is not the
+target mailbox; auth and unmatched requests never allocate identity buckets.
+No unauthenticated/invalid/expired/revoked/banned session can allocate them.
+
+A fresh process-only random HMAC key generates the bucket identifier for a
+verified account and group, across that account's sessions. There are at most
+4,096 active buckets with 60-second monotonic windows, bounded periodic
+expiration, saturating counters, and explicit untracked-capacity counts
+rather than evicting another active window. No keys, per-person counters or
+raw identity values are exported, and observer failures increment an aggregate
+count without altering the request. The internal `identityRateShadowSnapshot()`
+is not a public endpoint or durable/shared store. Existing application logs
+are unchanged. Groups return aggregate verified/unverified arrivals, tracked
+arrivals, capacity misses, bucket starts, active bucket counts and above-
+hypothesis count. Bucket starts are **not** unique accounts.
+
+Only two shadow-only evaluation hypotheses are represented: status polling
+60/minute and standings 12/minute. They are not admission limits. The other
+groups are counted without an invented quota. The stage is explicitly labelled
+`after-auth-csrf-before-route`: it cannot see requests denied early by the
+existing IP ceiling or failed CSRF, and an observed route request is not
+necessarily authorized or successful. Use existing completed response telemetry
+to distinguish actual HTTP outcomes. Do not infer campus fairness from shadow
+counts with the unchanged 100/IP ceiling.
+
+### Qualification after source review
+
+1. Unit-test fixed groups, account aggregation across endpoints without raw
+   identifiers, anonymous/auth exclusion, cap/expiry and non-enforcement.
+   In-process actual app tests with synthetic session/user DB doubles verify
+   signed-cookie hook order, revoked/invalid/banned denial, CSRF rejection
+   before observer and unchanged real Fastify IP policy. These are not load
+   measurements or a genuine PostgreSQL fairness experiment.
+2. A separately approved, guarded disposable real PostgreSQL experiment with
+   real auth sessions, only loopback, fixed synthetic cohort (initial 20, then
+   100 only after measured capacity), starts with the unchanged IP policy.
+   Use genuine server-signed cookie and fresh DB checks, not asserted auth
+   headers; prepare synthetic sessions with the actual session contract and
+   separately qualify the unchanged login/reset IP/account abuse gates.
+   Measure legitimate accepted/throttled counts per synthetic cohort, p50/p95/p99
+   wall latency, DB queries/latency, CPU, and actual queue metrics separately.
+   No contestant source execution outside previously approved isolation.
+3. Demonstrating shared-IP fairness requires a distinct **test-only** alternate
+   coarse ingress / verified-account policy after review. Guard test override
+   by NODE_ENV=test, explicit fixture flag, exact fresh loopback DB namespace,
+   and no live network or secret. Choose numeric candidate budgets from
+   measured safe capacity, not production guesswork. Keep independent coarse
+   IP/service limits before authentication, route-specific sensitive auth
+   controls, account lock, authorization, CSRF and transactional cap/idempotency.
+   Test legitimate cohorts separately from bounded synthetic over-budget
+   single-account requests, across actual sessions and route IDs, with
+   invalid/revoked/expired/banned token, spoofed forwarded header, untrusted
+   proxy, missing CSRF/role, quota/Retry-After semantics, HTTP denial no-write,
+   identical idempotent retries and other accounts not penalized by a single
+   account within the aggregate coarse budget.
+4. Before distributed enforcement, separately qualify an atomic TTL quota
+   store across two isolated instances with deliberate outage/restart tests.
+   Existing REDIS_URL default is not evidence of provisioned infrastructure.
+   No new paid resource without owner approval. New sensitive enforcement must
+   fail closed with truthful temporary service unavailability when verification
+   or shared enforcement cannot safely complete; maintain a coarse ingress
+   guard. A bounded local read fallback requires its own review. HMAC scope
+   and TTL keys shared only if a reviewed secret management/rotation plan
+   exists; no raw identifiers in logs or persistent counters.
+5. Require evidence and separate approval for production policy and trusted
+   proxy topology (default trustProxy remains false). Shadow and future
+   enforcement should be separate switches. Disabling future enforcement must
+   restore only the previously reviewed legacy policy, not disable all quota
+   or auth protection. No claims of production fairness, capacity, or adoption
+   are justified by synthetic results alone.
+
+Candidate source-bound acceptance: native Node 24 transformed the exact proposed
+six TypeScript source/test files without syntax errors and executed the actual
+pure HMAC/TTL/group/capacity observer successfully (including 4,097 synthetic
+identities, overflow, expiry, fixed groups and no identity in snapshots). This
+is not TypeScript typecheck, the actual app test suite, real PostgreSQL auth,
+HTTP load, or a same-IP campus fairness measurement. Those remain separate
+qualification gates. No production setting, quota or route was activated.

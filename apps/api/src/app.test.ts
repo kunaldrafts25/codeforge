@@ -56,6 +56,9 @@ describe('API without a database connection', () => {
     const health = await app.inject({ method: 'GET', url: '/api/health' })
     expect(health.statusCode).toBe(200)
     expect(health.json().status).toBe('ok')
+    expect(app.identityRateShadowSnapshot()).toMatchObject({
+      enabled:loadConfig().CODEFORGE_IDENTITY_RATE_SHADOW,enforcement:false,
+    })
 
     const csrf = await app.inject({ method: 'GET', url: '/api/auth/csrf' })
     expect(csrf.statusCode).toBe(200)

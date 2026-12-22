@@ -1,0 +1,107 @@
+# One reviewed branch-only public-repository qualification. No user secrets,
+# artifact/cache storage, manual dispatch, PR jobs, deployment or publishing.
+# Stage: optional identity telemetry observer with synthetic unit and app-hook fixtures.
+# No actual campus fairness claim. Separate existing scanner lane is unchanged.
+# A successful run qualifies these tests only; not a release/security clearance.
+name: Campus identity shadow test-only qualification
+on:
+  push:
+    branches: ['develop/codeforge-campus']
+    paths: ['.github/workflows/ci-campus-shadow-qualification.yml']
+
+permissions:
+  contents: read
+
+concurrency:
+  group: campus-identity-shadow-normal-qualification
+  cancel-in-progress: false
+
+env:
+  # Deliberate synthetic fixture-only defaults, not account or production credentials.
+  DATABASE_URL: postgresql://test:test@127.0.0.1:5432/test
+  JWT_SECRET: '0000000000000000000000000000000000000000000000000000000000000000'
+  JWT_REFRESH_SECRET: '1111111111111111111111111111111111111111111111111111111111111111'
+  CSRF_SECRET: 'aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa'
+  FORGE_PRACTICE_ENABLED: '0'
+  EMAIL_PROVIDER: sandbox
+  MAIL_SANDBOX_URL: http://127.0.0.1:8025
+  RESEND_API_KEY: ''
+  SENTRY_DSN: ''
+
+jobs:
+  lint:
+    if: ${{ github.event_name == 'push' && github.repository == 'kunaldrafts25/codeforge' && github.ref == 'refs/heads/develop/codeforge-campus' }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+      - uses: pnpm/action-setup@b906affcce14559ad1aafd4ab0e942779e9f58b1 # v4
+        with:
+          version: '9.0.0'
+          run_install: false
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+        with:
+          node-version: '20'
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm --filter @codeforge/db db:generate
+      - run: pnpm lint
+
+  typecheck:
+    if: ${{ github.event_name == 'push' && github.repository == 'kunaldrafts25/codeforge' && github.ref == 'refs/heads/develop/codeforge-campus' }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+      - uses: pnpm/action-setup@b906affcce14559ad1aafd4ab0e942779e9f58b1 # v4
+        with:
+          version: '9.0.0'
+          run_install: false
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+        with:
+          node-version: '20'
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm --filter @codeforge/db db:generate
+      - run: pnpm typecheck
+
+  test:
+    if: ${{ github.event_name == 'push' && github.repository == 'kunaldrafts25/codeforge' && github.ref == 'refs/heads/develop/codeforge-campus' }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+      - uses: pnpm/action-setup@b906affcce14559ad1aafd4ab0e942779e9f58b1 # v4
+        with:
+          version: '9.0.0'
+          run_install: false
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+        with:
+          node-version: '20'
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm --filter @codeforge/db db:generate
+      - run: pnpm test
+
+  build:
+    if: ${{ github.event_name == 'push' && github.repository == 'kunaldrafts25/codeforge' && github.ref == 'refs/heads/develop/codeforge-campus' }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    needs: [lint, typecheck, test]
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+      - uses: pnpm/action-setup@b906affcce14559ad1aafd4ab0e942779e9f58b1 # v4
+        with:
+          version: '9.0.0'
+          run_install: false
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+        with:
+          node-version: '20'
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm --filter @codeforge/db db:generate
+      - run: pnpm build

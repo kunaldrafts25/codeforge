@@ -37,6 +37,7 @@ const ConfigSchema = z
     EMAIL_FROM: z.string().default('CodeForge <no-reply@example.com>'),
 
     SENTRY_DSN: z.string().optional(),
+    CODEFORGE_IDENTITY_RATE_SHADOW: z.enum(['0','1']).default('0').transform(v=>v==='1'),
 
     SEED_BLOB_ROOT: z.string().default('./.local-blobs'),
   })

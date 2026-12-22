@@ -30,6 +30,7 @@ import { adminRoutes } from './routes/admin.js'
 import { quizRoutes } from './routes/quiz/index.js'
 import { practiceRoutes } from './routes/practice.js'
 import { createRateTelemetry } from './observability/rate-telemetry.js'
+import { createIdentityRateShadow, disabledIdentityShadow } from './observability/identity-rate-shadow.js'
 
 export async function buildApp() {
   const config = loadConfig()
@@ -131,6 +132,22 @@ export async function buildApp() {
     // it directly. Throws 403 on failure.
     await app.csrfProtection.call(app, request, reply, () => undefined)
   })
+
+  // Optional observer only: strictly after fresh cookie/session/user verification
+  // and existing CSRF protection, before route authorization/mutation. Never
+  // changes admission, response headers, quotas, or requests rejected earlier.
+  const identityShadow = config.CODEFORGE_IDENTITY_RATE_SHADOW ? createIdentityRateShadow() : null
+  app.decorate('identityRateShadowSnapshot', () => identityShadow?.snapshot() ?? disabledIdentityShadow())
+  if (identityShadow) {
+    app.addHook('preHandler', async request => {
+      try {
+        identityShadow.observe(request.method,request.routeOptions.url,request.user?.id)
+      } catch {
+        // Diagnostic failure must not alter application admission or log IDs.
+        identityShadow.noteFailure()
+      }
+    })
+  }
 
   // ── OpenAPI ────────────────────────────────────────────────────────────
   await app.register(swagger, {
