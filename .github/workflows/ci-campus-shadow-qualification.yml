@@ -3,7 +3,7 @@
 # Stage: practice workspace, run/result semantics and existing learner regressions.
 # No actual campus fairness claim. Separate existing scanner lane is unchanged.
 # A successful run qualifies these tests only; not a release/security clearance.
-name: Campus assessment result test-only qualification
+name: Campus assessment result mobile qualification
 on:
   push:
     branches: ['develop/codeforge-campus']
@@ -13,7 +13,7 @@ permissions:
   contents: read
 
 concurrency:
-  group: campus-practice-workspace-normal-qualification
+  group: campus-assessment-result-mobile-qualification
   cancel-in-progress: false
 
 env:

@@ -82,6 +82,10 @@ try{
   await expect(page.getByRole('button',{name:'Retry result'})).toBeVisible()
   mode='delayed';await page.getByRole('button',{name:'Retry result'}).click()
   await seen
+  // The result layout check deliberately leaves the viewport at 320px.
+  // Use the actual mobile menu, not a hidden desktop sign-out control.
+  await page.getByRole('button',{name:'Open navigation',exact:true}).click()
+  await expect(page.getByRole('button',{name:'Close navigation',exact:true})).toHaveAttribute('aria-expanded','true')
   await page.getByRole('button',{name:'Sign out',exact:true}).click()
   await expect(page.getByText('Sign in to view your private result.')).toBeVisible()
   unblock();await done
