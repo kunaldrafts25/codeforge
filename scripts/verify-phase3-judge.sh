@@ -37,6 +37,20 @@ export FRONTEND_URL=http://localhost:3000 ADMIN_URL=http://localhost:3001 PUBLIC
 export EMAIL_PROVIDER=sandbox MAIL_SANDBOX_URL=http://127.0.0.1:8025 RESEND_API_KEY='' SENTRY_DSN=''
 "${compose[@]}" exec -T postgres createdb -U phase2 "$database"
 pnpm --filter @codeforge/db db:generate
+# Run actual global/club scope qualification in an isolated, empty database.
+# Never seed or launch a worker in this namespace; its queued synthetic rows
+# cannot reach the primary Phase 3 test database or its worker.
+scope_database="${database}_scope"
+[[ "$scope_database" =~ ^phase2_[a-f0-9]{32}_scope$ ]] || exit 1
+"${compose[@]}" exec -T postgres createdb -U phase2 "$scope_database"
+(
+  export DATABASE_URL="${DATABASE_URL%/*}/$scope_database"
+  export CODEFORGE_GLOBAL_SCOPE_FIXTURE=1 FORGE_PRACTICE_ENABLED=0
+  pnpm --filter @codeforge/db db:migrate:deploy
+  pnpm --filter @codeforge/api exec tsx scripts/verify-global-staff-scope.ts
+)
+# Dispose this exact synthetic database before primary API/restore/browser.
+"${compose[@]}" exec -T postgres dropdb -U phase2 "$scope_database"
 pnpm --filter @codeforge/db db:migrate:deploy
 pnpm --filter @codeforge/db db:seed
 pnpm --filter @codeforge/api exec tsx scripts/verify-phase3-judge.ts
