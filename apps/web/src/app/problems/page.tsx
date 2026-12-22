@@ -9,7 +9,7 @@ import {createDetailReadGate} from '@/lib/contest-detail-read'
 import {catalogueParams,emptyFilters,parseCatalogue,recordedAcceptance,type CatalogueFilters,type CataloguePage} from '@/lib/practice-catalogue'
 import styles from './catalogue.module.css'
 
-type State={scope:string;kind:'loading'|'error'}|{scope:string;kind:'ready';data:CataloguePage}
+type State={scope:string;kind:'loading'}|{scope:string;kind:'error'}|{scope:string;kind:'ready';data:CataloguePage}
 const difficulties=['all','easy','medium','hard','expert'] as const
 
 export default function ProblemsPage(){
@@ -20,7 +20,7 @@ export default function ProblemsPage(){
   const scope=JSON.stringify([filters,page,retry])
   const gate=useRef(createDetailReadGate()).current
   const [state,setState]=useState<State>({scope,kind:'loading'})
-  const visible=state.scope===scope?state:{scope,kind:'loading'} as const
+  const visible:State=state.scope===scope?state:{scope,kind:'loading'}
   const {resource:capability,retry:retryCapability}=useJudgeCapability()
   useEffect(()=>{
     const release=gate.mount(scope)
