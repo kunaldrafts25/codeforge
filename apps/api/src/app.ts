@@ -147,7 +147,7 @@ export async function buildApp() {
   await app.register(swaggerUI, { routePrefix: '/api/docs' })
 
   // ── Error handler ──────────────────────────────────────────────────────
-  app.setErrorHandler((error, request, reply) => {
+  app.setErrorHandler((error: Parameters<typeof handleError>[0], request, reply) => {
     rateTelemetry.noteError(request, error)
     return handleError(error, request, reply)
   })

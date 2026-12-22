@@ -24,7 +24,7 @@ export type RateTelemetryRow = {
 }
 export type RateTelemetryRequest = {
   method: string
-  routeOptions?: { url?: string }
+  routeOptions?: { url?: string | undefined }
 }
 
 declare module 'fastify' {
@@ -56,7 +56,7 @@ export function createRateTelemetry() {
 
   function registerRoute(method: string | readonly string[], routeTemplate: string) {
     // Only static server route metadata, with a conservative character/size cap.
-    if (!/^\/[A-Za-z0-9_/:.*?\-]*$/.test(routeTemplate) || routeTemplate.length > 200) return
+    if (!/^\/[A-Za-z0-9_/:.*?-]*$/.test(routeTemplate) || routeTemplate.length > 200) return
     for (const one of typeof method === 'string' ? [method] : method) {
       if (!allowedMethods.has(one)) continue
       const key = one + ' ' + routeTemplate
