@@ -1,0 +1,33 @@
+# Explicit branch-only synthetic qualification; no live database, credentials,
+# artifacts, caches, judge, deploy or publishing. Separate security gate unchanged.
+name: Campus synthetic NAT baseline
+on:
+  push:
+    branches: ['develop/codeforge-campus']
+    paths: ['.github/workflows/ci-campus-nat-qualification.yml']
+permissions:
+  contents: read
+concurrency:
+  group: campus-synthetic-nat-baseline
+  cancel-in-progress: false
+jobs:
+  nat-baseline:
+    if: ${{ github.event_name == 'push' && github.repository == 'kunaldrafts25/codeforge' && github.ref == 'refs/heads/develop/codeforge-campus' }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+      - uses: pnpm/action-setup@b906affcce14559ad1aafd4ab0e942779e9f58b1 # v4
+        with:
+          version: '9.0.0'
+          run_install: false
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+        with:
+          node-version: '20'
+      - run: pnpm install --frozen-lockfile
+      - name: Typecheck fixture and measure synthetic shared peer admission
+        shell: bash
+        run: |
+          CODEFORGE_NAT_FIXTURE=1 bash scripts/verify-identity-nat.sh
