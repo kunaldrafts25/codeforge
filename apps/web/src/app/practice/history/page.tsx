@@ -141,7 +141,7 @@ function OwnedHistory({ ownerId }: { ownerId: string }) {
       )}
       {job.status === 'ready' && job.data && (
         <article className="border p-3 space-y-3">
-          <h2>Selected job: {job.data.verdict ?? job.data.state}</h2>
+          <h2>Server status: {job.data.verdict ?? job.data.state}</h2>
           <p>{job.data.language} · {new Date(job.data.createdAt).toLocaleString()}</p>
           <button onClick={() => void open(job.data!.id)}>Refresh job</button>
           {job.data.result && (

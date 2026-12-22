@@ -1,0 +1,57 @@
+.shell { min-height:calc(100vh - 72px); background:var(--cf-paper); color:var(--cf-ink); padding:24px 0 60px; }
+.wrap { width:min(1320px,calc(100% - 56px)); margin-inline:auto; min-width:0; }
+.back,.textAction { display:inline-flex; align-items:center; gap:7px; min-height:44px; color:var(--cf-green); font-size:14px; font-weight:720; text-decoration:underline; text-underline-offset:4px; }
+.header { display:flex; align-items:center; justify-content:space-between; flex-wrap:wrap; gap:16px; padding:24px 28px; border:1px solid var(--cf-console-line); border-radius:12px; background:var(--cf-console); color:var(--cf-console-ink); margin:8px 0 14px; }
+.kicker { display:block; color:var(--cf-lime); font-size:11px; font-weight:750; text-transform:uppercase; letter-spacing:.1em; }
+.header h1 { font-size:clamp(1.9rem,4vw,3rem); font-weight:760; letter-spacing:-.045em; line-height:1.1; margin:7px 0 9px; overflow-wrap:anywhere; }
+.header p { font-size:14px; color:var(--cf-console-sub); }
+.headerLink { display:inline-flex; align-items:center; gap:8px; min-height:44px; color:var(--cf-console-ink); border:1px solid var(--cf-console-line); padding:10px 14px; border-radius:6px; font-size:14px; font-weight:700; }
+.headerLink:hover { background:var(--cf-console-panel); text-decoration:underline; text-underline-offset:4px; }
+.capability { display:flex; flex-wrap:wrap; align-items:center; gap:8px 15px; padding:14px 16px; border:1px solid var(--cf-line); border-radius:8px; background:var(--cf-panel); font-size:13px; line-height:1.5; color:var(--cf-sub); margin-bottom:18px; }
+.workspace { display:grid; grid-template-columns:minmax(0,.85fr) minmax(0,1fr); align-items:start; gap:18px; }
+.statement,.editor,.result { background:var(--cf-panel); border:1px solid var(--cf-line); padding:clamp(16px,2.5vw,26px); border-radius:12px; min-width:0; overflow-wrap:anywhere; }
+.editorColumn { display:grid; gap:16px; min-width:0; }
+.panelHead { display:flex; align-items:center; gap:9px; margin-bottom:18px; }
+.panelHead svg { color:var(--cf-green); flex:none; }
+.panelHead h2 { font-size:1.4rem; font-weight:740; letter-spacing:-.035em; }
+.statement { line-height:1.65; font-size:14px; }
+.statement :where(pre) { max-width:100%; overflow:auto; white-space:pre; }
+.section { border-top:1px solid var(--cf-line); margin-top:20px; padding-top:16px; display:grid; gap:10px; }
+.section h3 { font-size:16px; font-weight:720; }
+.section h4,.output h4,.job h4 { font-size:13px; font-weight:720; margin-bottom:5px; }
+.example { padding:13px 0; border-bottom:1px solid var(--cf-line); min-width:0; }
+.example:last-child { border-bottom:0; }
+.exampleGrid { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:8px; margin-bottom:10px; }
+.exampleGrid span,.output p { font-size:12px; color:var(--cf-sub); font-weight:630; }
+.example pre,.job pre { background:var(--cf-paper); border:1px solid var(--cf-line); border-radius:6px; overflow:auto; max-width:100%; max-height:240px; padding:12px; margin-top:4px; font-family:ui-monospace,SFMono-Regular,Consolas,monospace; font-size:13px; line-height:1.5; white-space:pre; }
+.section details,.job details,.limits { border:1px solid var(--cf-line); border-radius:6px; padding:10px 12px; }
+.section summary,.job summary,.limits summary { min-height:32px; cursor:pointer; font-weight:700; }
+.editorMeta { display:flex; gap:15px; flex-wrap:wrap; align-items:end; margin-bottom:14px; }
+.editorMeta label,.codeLabel,.inputLabel { display:grid; gap:7px; font-size:13px; font-weight:700; }
+.editorMeta select { min-height:44px; min-width:138px; background:var(--cf-paper); color:var(--cf-ink); border:1px solid var(--cf-line); border-radius:6px; padding:8px; font-weight:600; }
+.editorMeta > span { display:flex; align-items:center; gap:5px; font-size:12px; color:var(--cf-sub); padding-bottom:10px; }
+.codeLabel textarea,.inputLabel textarea { display:block; width:100%; max-width:100%; resize:vertical; color:var(--cf-console-ink); background:var(--cf-console); border:1px solid var(--cf-console-line); border-radius:8px; font-family:ui-monospace,SFMono-Regular,Consolas,monospace; font-size:14px; line-height:1.6; padding:14px; tab-size:2; }
+.codeLabel textarea { min-height:330px; }
+.inputLabel { margin-top:18px; }
+.inputLabel textarea { min-height:95px; background:var(--cf-paper); color:var(--cf-ink); border-color:var(--cf-line); }
+.draftLine { display:flex; align-items:center; gap:10px; justify-content:space-between; flex-wrap:wrap; margin:10px 0; }
+.draftLine p,.help,.limits p { font-size:12px; color:var(--cf-sub); line-height:1.55; }
+.limits { font-size:12px; margin-top:12px; color:var(--cf-sub); }
+.limits summary { color:var(--cf-ink); }
+.actions { display:flex; flex-wrap:wrap; gap:8px; margin:15px 0 8px; }
+.primary,.secondary { min-height:44px; border-radius:6px; font-weight:720; font-size:14px; padding:10px 14px; border:1px solid var(--cf-line); }
+.primary { background:var(--cf-green); color:var(--cf-green-text); border-color:var(--cf-green); }
+.secondary { color:var(--cf-ink); background:var(--cf-panel); }
+.primary:hover,.secondary:hover { text-decoration:underline; text-underline-offset:4px; }
+.primary:disabled,.secondary:disabled { opacity:.6; cursor:not-allowed; }
+.feedback,.state { border:1px solid var(--cf-line); background:var(--cf-paper); color:var(--cf-sub); border-radius:6px; font-size:14px; line-height:1.5; padding:13px; margin-bottom:10px; }
+.state { margin:24px 0; padding:25px; }
+.result { font-size:14px; line-height:1.55; }
+.job { display:grid; gap:10px; margin:14px 0; border-top:1px solid var(--cf-line); padding-top:15px; }
+.resultKind { color:var(--cf-green); font-weight:730; font-size:13px; }
+.job h3 { font-size:19px; font-weight:760; overflow-wrap:anywhere; }
+.job > p,.measurements { color:var(--cf-sub); font-size:13px; line-height:1.5; }
+.output { min-width:0; }
+@media(max-width:900px){.wrap{width:calc(100% - 36px)}.workspace{grid-template-columns:1fr}.codeLabel textarea{min-height:270px}}
+@media(max-width:480px){.wrap{width:calc(100% - 24px)}.header{padding:20px 16px}.exampleGrid{grid-template-columns:1fr}.actions{display:grid;grid-template-columns:1fr}.statement,.editor,.result{padding:16px}.editorMeta{align-items:start}.draftLine{display:grid;justify-content:stretch}.codeLabel textarea{min-height:240px}}
+@media(prefers-reduced-motion:reduce){.shell :where(*){animation:none!important;transition:none!important;scroll-behavior:auto!important}}
