@@ -1071,7 +1071,7 @@ describe('P3-R1 & P3-R6 — Submission idempotency, post-deadline retries & conc
     const pastEnd = new Date(Date.now() - 1 * 3600000) // Ended 1 hour ago
     testStore.contests.set(contestEndedId, {
       id: contestEndedId,
-      status: 'ACTIVE',
+      status: 'ENDED',
       ownerClubId: null,
       isPublic: true,
       startTime: pastStart,
@@ -1254,7 +1254,7 @@ describe('P3-R1 & P3-R6 — Submission idempotency, post-deadline retries & conc
     const liveContestId = '77777777-7777-4777-8777-777777777777'
     const liveContest = {
       id: liveContestId,
-      status: 'ACTIVE',
+      status: 'RUNNING',
       ownerClubId: null,
       isPublic: true,
       startTime: new Date(Date.now() - 3600000),
@@ -1309,7 +1309,7 @@ describe('P3-R1 & P3-R6 — Submission idempotency, post-deadline retries & conc
     const quotaContestId = '88888888-8888-4888-8888-888888888888'
     const liveContest = {
       id: quotaContestId,
-      status: 'ACTIVE',
+      status: 'RUNNING',
       ownerClubId: null,
       isPublic: true,
       startTime: new Date(Date.now() - 3600000),
@@ -1369,7 +1369,7 @@ describe('P3-R1 & P3-R6 — Submission idempotency, post-deadline retries & conc
     testStore.contests.set(regContestId, {
       id: regContestId,
       slug: 'capacity-contest',
-      status: 'ACTIVE',
+      status: 'SCHEDULED',
       ownerClubId: null,
       isPublic: true,
       startTime: new Date(Date.now() + 7200000),
