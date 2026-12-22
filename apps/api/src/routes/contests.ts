@@ -50,7 +50,7 @@ async function getExecutionPolicy() {
 export const contestRoutes: FastifyPluginAsyncZod = async app => {
   async function sealContestManifest(contestId: string, reviewerId: string, requestedHash: string) {
     const contest = await prisma.contest.findUnique({
-      where: { id: contestId },
+      where: { id: contestId, ownerClubId: null },
       include: {
         manifests: {
           where: { status: 'DRAFT' },
@@ -105,8 +105,11 @@ export const contestRoutes: FastifyPluginAsyncZod = async app => {
     }
     const manifestVersionIds = manifestProblems.map(p => p.versionId)
     const manifestVersions = await prisma.practiceVersion.findMany({
-      where: { id: { in: manifestVersionIds } },
+      where: { id: { in: manifestVersionIds }, problem: { ownerClubId: null } },
     })
+
+    if (manifestVersions.length !== manifestVersionIds.length)
+      throw conflict('VERSION_NOT_FOUND', 'One or more problem versions no longer exist')
 
     // Enforce separation of duties: reviewer cannot be the author of any assigned problem
     if (manifestVersions.some(v => v.authorId === reviewerId)) {
@@ -171,13 +174,17 @@ export const contestRoutes: FastifyPluginAsyncZod = async app => {
     const now = new Date()
 
     await practiceTransaction(prisma, async tx => {
-      const current = await tx.contest.findUniqueOrThrow({ where: { id: contest.id } })
+      const current = await tx.contest.findUnique({ where: { id: contest.id, ownerClubId: null } })
+      if (!current) throw notFound('CONTEST_NOT_FOUND', 'Contest not found')
       if (current.status !== 'DRAFT' || current.startTime <= new Date()) {
         throw conflict('CONTEST_NOT_DRAFT', 'Only a future draft contest can be sealed')
       }
-      const exactManifest = await tx.contestManifest.findUniqueOrThrow({
-        where: { id: manifest.id },
+      const exactManifest = await tx.contestManifest.findUnique({
+        where: { id: manifest.id, contestId: current.id, slug: current.slug },
       })
+      if (!exactManifest) throw conflict('MANIFEST_CHANGED', 'Manifest changed while sealing')
+      if (exactManifest.authorId === reviewerId)
+        throw forbidden('SEPARATE_REVIEWER_REQUIRED', 'The draft author cannot seal their own manifest')
       const transactionHash = computeManifestHash({
         ...exactManifest,
         startTime: exactManifest.startTime.toISOString(),
@@ -195,15 +202,17 @@ export const contestRoutes: FastifyPluginAsyncZod = async app => {
         throw conflict('MANIFEST_CHANGED', 'Manifest changed while sealing')
       }
       for (const assignment of manifestProblems) {
-        const version = await tx.practiceVersion.findUniqueOrThrow({
-          where: { id: assignment.versionId },
+        const version = await tx.practiceVersion.findUnique({
+          where: { id: assignment.versionId, problem: { ownerClubId: null } },
         })
         if (
-          version.problemId !== assignment.problemId ||
+          !version || version.problemId !== assignment.problemId ||
           version.packageHash !== assignment.packageHash
         ) {
           throw conflict('PACKAGE_HASH_MISMATCH', 'Assigned version changed while sealing')
         }
+        if (version.authorId === reviewerId)
+          throw forbidden('SEPARATE_REVIEWER_REQUIRED', 'The reviewer cannot be an author of any problem in the contest')
         await assertContestVersionValidated(tx, version, manifest.runtimePolicyHash)
       }
       // Mark previous active manifests as superseded
@@ -483,7 +492,8 @@ export const contestRoutes: FastifyPluginAsyncZod = async app => {
             where: { id: { in: versionIds }, problem: { ownerClubId: null } },
             include: { problem: { select: { slug: true, ownerClubId: true } } },
           })
-          if (versions.length !== versionIds.length || versions.some(v => v.problem.ownerClubId !== null))
+          if (versions.length !== versionIds.length || versions.some(v => v.problem.ownerClubId !== null ||
+            !manifestProblems.some(p => p.versionId === v.id && p.problemId === v.problemId)))
             throw notFound('CONTEST_NOT_FOUND', 'Contest not found')
           const versionMap = new Map(versions.map(v => [v.id, v]))
 
@@ -1197,6 +1207,17 @@ export const contestRoutes: FastifyPluginAsyncZod = async app => {
         throw conflict('SLUG_EXISTS', `Contest slug "${body.slug}" is already taken`)
       }
 
+      const versionIds = body.problems.map(p => p.versionId)
+      const versions = await prisma.practiceVersion.findMany({
+        where: { id: { in: versionIds }, problem: { ownerClubId: null } },
+        include: { problem: true },
+      })
+      if (versions.length !== body.problems.length) {
+        throw notFound(
+          'PROBLEM_VERSION_MISSING',
+          'Assigned problem versions are missing or duplicated'
+        )
+      }
       // Require current verified execution policy and persisted validation jobs.
       const availability = await executionAvailability()
       if (!availability.enabled || !('policyHash' in availability)) {
@@ -1206,17 +1227,6 @@ export const contestRoutes: FastifyPluginAsyncZod = async app => {
         )
       }
       const runtimePolicyHash = availability.policyHash
-      const versionIds = body.problems.map(p => p.versionId)
-      const versions = await prisma.practiceVersion.findMany({
-        where: { id: { in: versionIds } },
-        include: { problem: true },
-      })
-      if (versions.length !== body.problems.length) {
-        throw notFound(
-          'PROBLEM_VERSION_MISSING',
-          'Assigned problem versions are missing or duplicated'
-        )
-      }
       const versionMap = new Map(versions.map(v => [v.id, v]))
       for (const assignment of body.problems) {
         const version = versionMap.get(assignment.versionId)!
@@ -1242,7 +1252,18 @@ export const contestRoutes: FastifyPluginAsyncZod = async app => {
 
       // ── P3-R3 fix: create the contest FIRST to obtain the real UUID, then compute the manifest hash. ──
       // The hash must include the actual contestId, not a zero-placeholder.
-      const contest = await prisma.$transaction(async tx => {
+      const contest = await practiceTransaction(prisma, async tx => {
+        // Recheck immutable version association and global ownership inside
+        // the same serializable transaction that creates the draft.
+        for (const assignment of body.problems) {
+          const exact = await tx.practiceVersion.findUnique({
+            where: { id: assignment.versionId, problem: { ownerClubId: null } },
+          })
+          const previous = versionMap.get(assignment.versionId)!
+          if (!exact || exact.problemId !== assignment.problemId || exact.packageHash !== previous.packageHash)
+            throw conflict('PROBLEM_VERSION_MISMATCH', 'Assigned version changed while drafting')
+          await assertContestVersionValidated(tx, exact, runtimePolicyHash)
+        }
         const created = await tx.contest.create({
           data: {
             title: body.title,
@@ -1410,7 +1431,7 @@ export const contestRoutes: FastifyPluginAsyncZod = async app => {
     },
     async request => {
       const jobs = await prisma.contestSettlementJob.findMany({
-        where: { contestId: request.params.id },
+        where: { contestId: request.params.id, contest: { ownerClubId: null } },
         orderBy: { createdAt: 'desc' },
         take: 100,
       })
@@ -1468,16 +1489,22 @@ export const contestRoutes: FastifyPluginAsyncZod = async app => {
       preHandler: [app.requireRole(...moderatorRoles)],
     },
     async request => {
-      const dispute = await prisma.contestDispute.update({
-        where: { id: request.params.id },
-        data: {
-          status: request.body.status,
-          resolutionReason: request.body.resolutionReason,
-          resolvedById: request.user!.id,
-          resolvedAt: new Date(),
-        },
+      return practiceTransaction(prisma, async tx => {
+        const target = await tx.contestDispute.findUnique({
+          where: { id: request.params.id, contest: { ownerClubId: null } },
+          select: { id: true },
+        })
+        if (!target) throw notFound('DISPUTE_NOT_FOUND', 'Dispute not found')
+        return tx.contestDispute.update({
+          where: { id: target.id },
+          data: {
+            status: request.body.status,
+            resolutionReason: request.body.resolutionReason,
+            resolvedById: request.user!.id,
+            resolvedAt: new Date(),
+          },
+        })
       })
-      return dispute
     }
   )
 
@@ -1490,7 +1517,7 @@ export const contestRoutes: FastifyPluginAsyncZod = async app => {
     },
     async request => {
       const entries = await prisma.contestRatingLedger.findMany({
-        where: { contestId: request.params.id, isAuthoritative: true },
+        where: { contestId: request.params.id, contest: { ownerClubId: null }, isAuthoritative: true },
         include: {
           user: { select: { id: true, username: true, displayName: true } },
         },
@@ -1524,6 +1551,18 @@ export const contestRoutes: FastifyPluginAsyncZod = async app => {
       preHandler: [app.requireRole(...authorRoles)],
     },
     async request => {
+      const scope = await prisma.contest.findUnique({
+        where: { slug: request.params.slug, ownerClubId: null },
+        select: { id: true },
+      })
+      if (!scope) throw notFound('CONTEST_NOT_FOUND', 'Contest not found')
+      const scopedVersions = await prisma.practiceVersion.findMany({
+        where: { id: { in: request.body.problems.map(problem => problem.versionId) }, problem: { ownerClubId: null } },
+        select: { id: true, problemId: true },
+      })
+      if (request.body.problems.some(problem => !scopedVersions.some(version =>
+        version.id === problem.versionId && version.problemId === problem.problemId)))
+        throw conflict('PROBLEM_VERSION_MISMATCH', 'Assigned problem does not own its version')
       const availability = await executionAvailability()
       if (!availability.enabled || !('policyHash' in availability)) {
         throw conflict(
@@ -1532,8 +1571,8 @@ export const contestRoutes: FastifyPluginAsyncZod = async app => {
         )
       }
       return practiceTransaction(prisma, async tx => {
-        const contest = await tx.contest.findUnique({ where: { slug: request.params.slug } })
-        if (!contest) throw notFound('CONTEST_NOT_FOUND', 'Contest not found')
+        const contest = await tx.contest.findUnique({ where: { slug: request.params.slug, ownerClubId: null } })
+        if (!contest || contest.id !== scope.id) throw notFound('CONTEST_NOT_FOUND', 'Contest not found')
         if (contest.status !== 'DRAFT') {
           throw conflict(
             'CONTEST_NOT_DRAFT',
@@ -1567,7 +1606,7 @@ export const contestRoutes: FastifyPluginAsyncZod = async app => {
         const problems = []
         for (const [orderIndex, assignment] of assigned.entries()) {
           const version = await tx.practiceVersion.findUnique({
-            where: { id: assignment.versionId },
+            where: { id: assignment.versionId, problem: { ownerClubId: null } },
           })
           if (!version || version.problemId !== assignment.problemId) {
             throw conflict('PROBLEM_VERSION_MISMATCH', 'Assigned problem does not own its version')
@@ -1615,7 +1654,7 @@ export const contestRoutes: FastifyPluginAsyncZod = async app => {
       preHandler: [app.requireRole(...reviewerRoles)],
     },
     async request => {
-      const contest = await prisma.contest.findUnique({ where: { slug: request.params.slug } })
+      const contest = await prisma.contest.findUnique({ where: { slug: request.params.slug, ownerClubId: null } })
       if (!contest) throw notFound('CONTEST_NOT_FOUND', 'Contest not found')
       return sealContestManifest(contest.id, request.user!.id, request.body.manifestHash)
     }
@@ -1636,7 +1675,7 @@ export const contestRoutes: FastifyPluginAsyncZod = async app => {
     },
     async request => {
       const contest = await prisma.contest.findUnique({
-        where: { slug: request.params.slug },
+        where: { slug: request.params.slug, ownerClubId: null },
       })
       if (!contest) {
         throw notFound('CONTEST_NOT_FOUND', 'Contest not found')
@@ -1659,7 +1698,7 @@ export const contestRoutes: FastifyPluginAsyncZod = async app => {
     },
     async request => {
       const contest = await prisma.contest.findUnique({
-        where: { slug: request.params.slug },
+        where: { slug: request.params.slug, ownerClubId: null },
       })
       if (!contest) {
         throw notFound('CONTEST_NOT_FOUND', 'Contest not found')
@@ -1717,16 +1756,23 @@ export const contestRoutes: FastifyPluginAsyncZod = async app => {
           : request.body.status === 'REJECTED'
             ? 'DISMISSED'
             : request.body.status
-      const dispute = await prisma.contestDispute.update({
-        where: { id: request.params.disputeId },
-        data: {
-          status: mappedStatus,
-          resolutionReason: reason,
-          resolvedById: request.user!.id,
-          resolvedAt: new Date(),
-        },
+      return practiceTransaction(prisma, async tx => {
+        const target = await tx.contestDispute.findUnique({
+          where: { id: request.params.disputeId, contest: { slug: request.params.slug, ownerClubId: null } },
+          select: { id: true },
+        })
+        if (!target) throw notFound('DISPUTE_NOT_FOUND', 'Dispute not found')
+        const dispute = await tx.contestDispute.update({
+          where: { id: target.id },
+          data: {
+            status: mappedStatus,
+            resolutionReason: reason,
+            resolvedById: request.user!.id,
+            resolvedAt: new Date(),
+          },
+        })
+        return { ok: true, dispute }
       })
-      return { ok: true, dispute }
     }
   )
 
@@ -1749,7 +1795,7 @@ export const contestRoutes: FastifyPluginAsyncZod = async app => {
     },
     async request => {
       const contest = await prisma.contest.findUnique({
-        where: { slug: request.params.slug },
+        where: { slug: request.params.slug, ownerClubId: null },
       })
       if (!contest) {
         throw notFound('CONTEST_NOT_FOUND', 'Contest not found')
@@ -1782,7 +1828,7 @@ export const contestRoutes: FastifyPluginAsyncZod = async app => {
     },
     async request => {
       const contest = await prisma.contest.findUnique({
-        where: { slug: request.params.slug },
+        where: { slug: request.params.slug, ownerClubId: null },
       })
       if (!contest) {
         throw notFound('CONTEST_NOT_FOUND', 'Contest not found')

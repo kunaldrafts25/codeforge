@@ -230,10 +230,11 @@ export const quizRoutes: FastifyPluginAsyncZod = async app => {
     { preHandler: [app.requireRole('REVIEWER', 'ADMIN', 'SUPER_ADMIN')] },
     async () => {
       const tests = await prisma.quizTest.findMany({
-        where: { status: { in: ['draft', 'published'] } },
+        where: { ownerClubId: null, status: { in: ['draft', 'published'] },
+          items: { none: { question: { ownerClubId: { not: null } } } } },
         include: { items: { include: { question: true }, orderBy: { orderIndex: 'asc' } } },
       })
-      return tests.map(t => ({
+      return tests.filter(t => t.ownerClubId === null && t.items.every(item => item.question.ownerClubId === null)).map(t => ({
         slug: t.slug,
         status: t.status,
         title: t.title,
@@ -262,10 +263,11 @@ export const quizRoutes: FastifyPluginAsyncZod = async app => {
         prisma.$transaction(
           async tx => {
             const test = await tx.quizTest.findUnique({
-              where: { slug: request.params.slug },
+              where: { slug: request.params.slug, ownerClubId: null },
               include: { items: { include: { question: true } } },
             })
-            if (!test) throw notFound('TEST_NOT_FOUND', 'Test not found')
+            if (!test || test.ownerClubId !== null || test.items.some(item => item.question.ownerClubId !== null))
+              throw notFound('TEST_NOT_FOUND', 'Test not found')
             if (test.status === 'published') return
             if (!reviewable(test, request.user!.id))
               throw badRequest(
@@ -323,8 +325,12 @@ export const quizRoutes: FastifyPluginAsyncZod = async app => {
       await withSerializationRetry(() =>
         prisma.$transaction(
           async tx => {
-            const test = await tx.quizTest.findUnique({ where: { slug: request.params.slug } })
-            if (!test) throw notFound('TEST_NOT_FOUND', 'Test not found')
+            const test = await tx.quizTest.findUnique({
+              where: { slug: request.params.slug, ownerClubId: null },
+              include: { items: { include: { question: { select: { ownerClubId: true } } } } },
+            })
+            if (!test || test.ownerClubId !== null || test.items.some(item => item.question.ownerClubId !== null))
+              throw notFound('TEST_NOT_FOUND', 'Test not found')
             if (test.status === 'withdrawn') return
             if (test.status !== 'published')
               throw conflict('TEST_NOT_PUBLISHED', 'Test is not published')

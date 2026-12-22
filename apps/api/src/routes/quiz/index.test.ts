@@ -87,7 +87,8 @@ const fixture = vi.hoisted(() => {
           ? [test]
           : [],
       findUnique: async ({ where }: RecordLike) =>
-        where.slug === test.slug || where.id === test.id ? test : null,
+        (where.slug === test.slug || where.id === test.id) &&
+        (where.ownerClubId === undefined || where.ownerClubId === test.ownerClubId) ? test : null,
       update: async ({ data }: RecordLike) => {
         Object.assign(test, data)
         return test
@@ -365,5 +366,28 @@ describe('legacy public quiz privacy', () => {
     fixture.test.ownerClubId = null
     fixture.test.items[0]!.question.ownerClubId = 'club-fixture'
     await assertHidden()
+  })
+})
+
+
+describe('legacy global quiz staff scope', () => {
+  it('conceals a club test/foreign question and prevents publish or withdraw mutation for reviewers', async () => {
+    const headers = { 'x-role': 'REVIEWER' }
+    const publish = () => app.inject({ method:'POST', url:'/quiz/review/tests/sample-test/publish', headers,
+      payload:{ rightsConfirmed:true, license:'Original work' } })
+    const withdraw = () => app.inject({ method:'POST', url:'/quiz/review/tests/sample-test/withdraw', headers,
+      payload:{ reason:'Synthetic withdrawal reason' } })
+    for (const foreignQuestion of [false,true]) {
+      fixture.test.ownerClubId = foreignQuestion ? null : 'foreign-club'
+      fixture.test.items[0]!.question.ownerClubId = foreignQuestion ? 'foreign-club' : null
+      fixture.test.status = 'draft'
+      expect((await app.inject({url:'/quiz/review/tests',headers})).json()).toEqual([])
+      expect((await publish()).statusCode).toBe(404)
+      expect(fixture.test.status).toBe('draft')
+      expect(fixture.test.items[0]!.question.status).toBe('DRAFT')
+      fixture.test.status = 'published'
+      expect((await withdraw()).statusCode).toBe(404)
+      expect(fixture.test.status).toBe('published')
+    }
   })
 })

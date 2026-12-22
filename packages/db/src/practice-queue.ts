@@ -74,6 +74,11 @@ export async function enqueuePracticeJob(
     ])
   )
   return serial(db, async tx => {
+    const v = await tx.practiceVersion.findUnique({
+      where: { id: input.versionId },
+      include: { problem: { select: { status: true, isPublic: true, ownerClubId: true } } },
+    })
+    if (!v || v.problem.ownerClubId !== null) throw new Error('Version is not published')
     const existing = await tx.practiceJob.findUnique({
       where: {
         ownerId_idempotencyKey: { ownerId: input.ownerId, idempotencyKey: input.idempotencyKey },
@@ -84,14 +89,8 @@ export async function enqueuePracticeJob(
         throw new Error('Idempotency key conflicts with another request')
       return existing
     }
-    const v = await tx.practiceVersion.findUnique({
-      where: { id: input.versionId },
-      include: { problem: { select: { status: true, isPublic: true, ownerClubId: true } } },
-    })
     if (
-      !v ||
       v.withdrawnAt ||
-      v.problem.ownerClubId !== null ||
       (input.kind === 'VALIDATE'
         ? !['DRAFT', 'VALIDATED'].includes(v.status)
         : v.status !== 'PUBLISHED' || v.problem.status !== 'PUBLISHED' || !v.problem.isPublic)
@@ -406,7 +405,10 @@ export async function rejudgePracticeJob(
   if (input.reason.trim().length < 10 || input.reason.length > 1000)
     throw new Error('Rejudge reason required')
   return serial(db, async tx => {
-    const old = await tx.practiceJob.findUniqueOrThrow({ where: { id: input.id } })
+    const old = await tx.practiceJob.findFirst({
+      where: { id: input.id, scope: 'PRACTICE', version: { problem: { ownerClubId: null } } },
+    })
+    if (!old) throw new Error('Practice job not found')
     if (old.scope !== 'PRACTICE') {
       throw new Error('Only practice jobs can be rejudged via practice queue')
     }
@@ -416,6 +418,10 @@ export async function rejudgePracticeJob(
     )
       throw new Error('Only completed practice jobs can be rejudged')
     const root = old.originJobId ?? old.id
+    if (old.originJobId && !(await tx.practiceJob.findFirst({
+      where: { id: root, scope: 'PRACTICE', ownerId: old.ownerId, versionId: old.versionId },
+      select: { id: true },
+    }))) throw new Error('Practice job not found')
     const requestHash = digest(
       JSON.stringify(['rejudge', root, input.actorId, input.reason, input.policy ?? old.policy])
     )
@@ -425,7 +431,7 @@ export async function rejudgePracticeJob(
       },
     })
     if (existing) {
-      if (existing.requestHash !== requestHash)
+      if (existing.requestHash !== requestHash || existing.scope !== 'PRACTICE' || existing.versionId !== old.versionId)
         throw new Error('Idempotency key conflicts with another request')
       return existing
     }

@@ -23,9 +23,10 @@ export const adminRoutes: FastifyPluginAsyncZod = async app => {
     async () => {
       const [users, problems, contests, submissions] = await Promise.all([
         prisma.user.count(),
-        prisma.problem.count(),
-        prisma.contest.count(),
-        prisma.submission.count(),
+        prisma.problem.count({ where: { ownerClubId: null } }),
+        prisma.contest.count({ where: { ownerClubId: null } }),
+        prisma.submission.count({ where: { problem: { ownerClubId: null },
+          OR: [{ contestId: null }, { contest: { ownerClubId: null } }] } }),
       ])
       return { users, problems, contests, submissions }
     }
@@ -53,6 +54,7 @@ export const adminRoutes: FastifyPluginAsyncZod = async app => {
     },
     async () => {
       const items = await prisma.problem.findMany({
+        where: { ownerClubId: null },
         orderBy: { createdAt: 'desc' },
         select: {
           id: true,

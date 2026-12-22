@@ -16,7 +16,7 @@ export async function finalizeContest(
     await tx.$executeRawUnsafe(`SELECT pg_advisory_xact_lock(${GLOBAL_SETTLEMENT_LOCK})`)
 
     const contest = await tx.contest.findUnique({
-      where: { id: contestId },
+      where: { id: contestId, ownerClubId: null },
       include: {
         activeManifest: true,
         participants: {
@@ -168,6 +168,7 @@ export async function finalizeContest(
     if (contest.isRated) {
       const earlierUnsettled = await tx.contest.findFirst({
         where: {
+          ownerClubId: null,
           isRated: true,
           status: { in: ['SCHEDULED', 'RUNNING', 'ENDED'] },
           OR: [
@@ -339,6 +340,7 @@ export async function finalizeContest(
             userId: entry.userId,
             isAuthoritative: true,
             contest: {
+              ownerClubId: null,
               OR: [
                 { endTime: { lt: contest.endTime } },
                 { endTime: contest.endTime, id: { lt: contest.id } },
@@ -474,9 +476,10 @@ export async function replayChronologicalContests(
   const execute = async (tx: Prisma.TransactionClient) => {
     await tx.$executeRawUnsafe(`SELECT pg_advisory_xact_lock(${GLOBAL_SETTLEMENT_LOCK})`)
 
-    const rootContest = await tx.contest.findUniqueOrThrow({
-      where: { id: fromContestId },
+    const rootContest = await tx.contest.findUnique({
+      where: { id: fromContestId, ownerClubId: null },
     })
+    if (!rootContest) throw notFound('CONTEST_NOT_FOUND', 'Contest not found')
 
     if (rootContest.status !== 'FINALIZED') {
       throw conflict('CONTEST_NOT_FINALIZED', 'Only finalized contests can be replayed')
@@ -506,6 +509,7 @@ export async function replayChronologicalContests(
 
     // Find the next global ledger generation
     const maxGenAgg = await tx.contestRatingLedger.aggregate({
+      where: { contest: { ownerClubId: null } },
       _max: { generation: true },
     })
     const nextGeneration = (maxGenAgg._max.generation ?? 1) + 1
@@ -514,6 +518,7 @@ export async function replayChronologicalContests(
     // starting from rootContest
     const chain = await tx.contest.findMany({
       where: {
+        ownerClubId: null,
         status: 'FINALIZED',
         ...(rootContest.isRated
           ? {
@@ -631,6 +636,7 @@ export async function replayChronologicalContests(
               userId: entry.userId,
               isAuthoritative: true,
               contest: {
+                ownerClubId: null,
                 OR: [
                   { endTime: { lt: rootContest.endTime } },
                   { endTime: rootContest.endTime, id: { lt: rootContest.id } },
@@ -747,18 +753,18 @@ export async function replayChronologicalContests(
     // Users with zero authoritative ledger entries are reset to policy baseline (1500/0/null).
     for (const userId of rootContest.isRated ? allAffectedUsers : []) {
       const latest = await tx.contestRatingLedger.findFirst({
-        where: { userId, isAuthoritative: true },
+        where: { userId, isAuthoritative: true, contest: { ownerClubId: null } },
         include: { contest: true },
         orderBy: [{ contest: { endTime: 'desc' } }, { contest: { id: 'desc' } }],
       })
 
       if (latest) {
         const maxAgg = await tx.contestRatingLedger.aggregate({
-          where: { userId, isAuthoritative: true },
+          where: { userId, isAuthoritative: true, contest: { ownerClubId: null } },
           _max: { newRating: true },
         })
         const totalContests = await tx.contestRatingLedger.count({
-          where: { userId, isAuthoritative: true },
+          where: { userId, isAuthoritative: true, contest: { ownerClubId: null } },
         })
         const finalMax = Math.max(1500, maxAgg._max.newRating ?? 1500)
         await tx.user.update({

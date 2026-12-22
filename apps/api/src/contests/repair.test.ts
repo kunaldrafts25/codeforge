@@ -28,7 +28,7 @@ import { computeManifestHash } from '../contests/manifest.js'
 import { canonical, hash } from '../practice/package.js'
 import { PracticePackage } from '@codeforge/shared'
 import { forbidden, handleError } from '../errors.js'
-import { replayChronologicalContests } from '../contests/settlement.js'
+import { finalizeContest, replayChronologicalContests } from '../contests/settlement.js'
 
 // ─── Test Store & In-Memory Prisma Mock ────────────────────────────────────────
 
@@ -78,7 +78,7 @@ function createTestStore() {
         const c = where.id
           ? contests.get(where.id)
           : [...contests.values()].find(x => x.slug === where.slug)
-        if (!c) return null
+        if (!c || (where.ownerClubId === null && (c.ownerClubId ?? null) !== null)) return null
         return hydrateContest(c, include)
       },
       findUniqueOrThrow: async ({ where, include }: RecordLike) => {
@@ -91,7 +91,7 @@ function createTestStore() {
         if (where?.isRated !== undefined) list = list.filter(c => c.isRated === where.isRated)
         if (typeof where?.status === 'string') list = list.filter(c => c.status === where.status)
         if (where?.status?.not) list = list.filter(c => c.status !== where.status.not)
-        if (where?.ownerClubId === null) list = list.filter(c => c.ownerClubId === null)
+        if (where?.ownerClubId === null) list = list.filter(c => (c.ownerClubId ?? null) === null)
         if (where?.isPublic !== undefined) list = list.filter(c => c.isPublic === where.isPublic)
         return list.map(c => hydrateContest(c, include))
       },
@@ -143,6 +143,12 @@ function createTestStore() {
       },
     },
     contestManifest: {
+      findUnique: async ({ where }: RecordLike) => {
+        const m = contestManifests.get(where.id)
+        if (!m || (where.contestId && m.contestId !== where.contestId) ||
+            (where.slug && m.slug !== where.slug)) return null
+        return m
+      },
       findUniqueOrThrow: async ({ where }: RecordLike) => {
         const manifest = contestManifests.get(where.id)
         if (!manifest) throw new Error('Manifest not found')
@@ -179,6 +185,8 @@ function createTestStore() {
     practiceVersion: {
       findUnique: async ({ where, select, include }: RecordLike) => {
         const v = practiceVersions.get(where.id)
+        if (!v || (where.problemId && v.problemId !== where.problemId) ||
+            (where.problem?.ownerClubId === null && (practiceProblems.get(v.problemId)?.ownerClubId ?? null) !== null)) return null
         return v && include?.problem ? { ...v, problem: { ownerClubId: null, ...practiceProblems.get(v.problemId) } } : v ?? null
       },
       findUniqueOrThrow: async ({ where, select }: RecordLike) => {
@@ -189,6 +197,8 @@ function createTestStore() {
       findMany: async ({ where, include, select }: RecordLike) => {
         let list = [...practiceVersions.values()]
         if (where?.id?.in) list = list.filter(v => where.id.in.includes(v.id))
+        if (where?.problem?.ownerClubId === null)
+          list = list.filter(v => (practiceProblems.get(v.problemId)?.ownerClubId ?? null) === null)
         return list.map(v =>
           include?.problem
             ? {
@@ -214,6 +224,8 @@ function createTestStore() {
           if (where.id && x.id !== where.id) return false
           if (where.ownerId && x.ownerId !== where.ownerId) return false
           if (where.scope && x.scope !== where.scope) return false
+          if (where.version?.problem?.ownerClubId === null &&
+              (practiceProblems.get(practiceVersions.get(x.versionId)?.problemId)?.ownerClubId ?? null) !== null) return false
           if (where.kind?.in && !where.kind.in.includes(x.kind)) return false
           return true
         })
@@ -2418,6 +2430,8 @@ describe('P3-R5 — Rejudge policy binding, lineage serialization & idempotency'
     testStore.contestSubmissions.clear()
     testStore.practiceJobs.clear()
 
+    testStore.contests.set('contest-p5', { id:'contest-p5', ownerClubId:null })
+    testStore.practiceProblems.set('prob-p5', { id:'prob-p5', ownerClubId:null })
     testStore.practiceVersions.set('ver-p5', {
       id: 'ver-p5',
       problemId: 'prob-p5',
@@ -2572,6 +2586,29 @@ describe('P3-R5 — Rejudge policy binding, lineage serialization & idempotency'
     expect(secondCall.submission.id).toBe(firstCall.submission.id)
     expect(secondCall.job.id).toBe(firstCall.job.id)
     expect(secondCall.submission.generation).toBe(firstCall.submission.generation)
+  })
+
+  test('Global settlement entry points reject club-owned roots before rating writes', async () => {
+    const contest = testStore.contests.get('contest-p5')!
+    contest.ownerClubId = 'club-fixture'
+    await expect(finalizeContest(contest.id,'admin-1')).rejects.toMatchObject({code:'CONTEST_NOT_FOUND'})
+    await expect(replayChronologicalContests(contest.id,'admin-1','Synthetic foreign scope')).rejects.toMatchObject({code:'CONTEST_NOT_FOUND'})
+  })
+
+  test('Global rejudge denies club contest or foreign problem without changing lineage', async () => {
+    const operation = () => rejudgeContestSubmission(testStore.prisma as any, {
+      submissionId:'sub-p5-1',contestId:'contest-p5',actorId:'admin-1',
+      reason:'Synthetic scoped rejudge rejection',idempotencyKey:'scope-denied',
+    })
+    const contest = testStore.contests.get('contest-p5')!
+    const problem = testStore.practiceProblems.get('prob-p5')!
+    contest.ownerClubId = 'club-fixture'
+    await expect(operation()).rejects.toThrow(/Contest submission not found/)
+    contest.ownerClubId = null
+    problem.ownerClubId = 'club-fixture'
+    await expect(operation()).rejects.toThrow(/Contest submission version not found/)
+    expect(testStore.practiceJobs.size).toBe(1)
+    expect(testStore.contestSubmissions.get('sub-p5-1')!.isAuthoritative).toBe(true)
   })
 
   test('Rejudge rejects submission if it does not belong to the requested contest', async () => {

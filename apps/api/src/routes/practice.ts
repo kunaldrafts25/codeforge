@@ -307,7 +307,8 @@ export const practiceRoutes: FastifyPluginAsyncZod = async app => {
     { schema: { querystring: pageQuery }, preHandler: [app.requireRole(...staff)] },
     async request => {
       const { page, limit } = request.query
-      const where = request.user!.role === 'PROBLEM_SETTER' ? { authorId: request.user!.id } : {}
+      const where = { problem: { ownerClubId: null },
+        ...(request.user!.role === 'PROBLEM_SETTER' ? { authorId: request.user!.id } : {}) }
       const [rows, total] = await Promise.all([
         prisma.practiceVersion.findMany({
           where,
@@ -335,7 +336,7 @@ export const practiceRoutes: FastifyPluginAsyncZod = async app => {
     { schema: { params: idParam }, preHandler: [app.requireRole(...staff)] },
     async request => {
       const v = await prisma.practiceVersion.findUnique({
-        where: { id: request.params.id },
+        where: { id: request.params.id, problem: { ownerClubId: null } },
         include: {
           problem: { select: { slug: true } },
           jobs: {
@@ -364,6 +365,8 @@ export const practiceRoutes: FastifyPluginAsyncZod = async app => {
           return await prisma.$transaction(
             async tx => {
               let problem = await tx.problem.findUnique({ where: { slug: body.slug } })
+              if (problem && problem.ownerClubId !== null)
+                throw notFound('PROBLEM_NOT_FOUND', 'Problem not found')
               if (
                 problem &&
                 problem.authorId !== request.user!.id &&
@@ -435,7 +438,7 @@ export const practiceRoutes: FastifyPluginAsyncZod = async app => {
       preHandler: [app.requireRole('PROBLEM_SETTER', ...operators)],
     },
     async request => {
-      const v = await prisma.practiceVersion.findUnique({ where: { id: request.params.id } })
+      const v = await prisma.practiceVersion.findUnique({ where: { id: request.params.id, problem: { ownerClubId: null } } })
       if (!v || (v.authorId !== request.user!.id && !operators.includes(request.user!.role)))
         throw notFound('VERSION_NOT_FOUND', 'Version not found')
       const executionPolicy = await policy()
@@ -478,7 +481,7 @@ export const practiceRoutes: FastifyPluginAsyncZod = async app => {
       preHandler: [app.requireRole(...reviewers)],
     },
     async request => {
-      const v = await prisma.practiceVersion.findUnique({ where: { id: request.params.id } })
+      const v = await prisma.practiceVersion.findUnique({ where: { id: request.params.id, problem: { ownerClubId: null } } })
       if (!v) throw notFound('VERSION_NOT_FOUND', 'Version not found')
       if (v.authorId === request.user!.id)
         throw forbidden('SEPARATE_REVIEWER_REQUIRED', 'The author cannot approve their own version')
@@ -489,7 +492,12 @@ export const practiceRoutes: FastifyPluginAsyncZod = async app => {
       const executionPolicy = await policy()
       const policyHash = hash(canonical(executionPolicy))
       return practiceTransaction(prisma, async tx => {
-        const exact = await tx.practiceVersion.findUniqueOrThrow({ where: { id: v.id } })
+        const exact = await tx.practiceVersion.findUnique({ where: { id: v.id, problem: { ownerClubId: null } } })
+        if (!exact) throw notFound('VERSION_NOT_FOUND', 'Version not found')
+        if (exact.authorId === request.user!.id)
+          throw forbidden('SEPARATE_REVIEWER_REQUIRED', 'The author cannot approve their own version')
+        if (exact.packageHash !== request.body.packageHash)
+          throw conflict('PACKAGE_CHANGED', 'Review the exact package hash')
         if (exact.status === 'PUBLISHED') return { id: exact.id, status: exact.status }
         const artifact = exact.validation as {
           executed?: boolean
@@ -612,8 +620,8 @@ export const practiceRoutes: FastifyPluginAsyncZod = async app => {
       preHandler: [app.requireRole(...reviewers)],
     },
     async request => {
-      return prisma.$transaction(async tx => {
-        const v = await tx.practiceVersion.findUnique({ where: { id: request.params.id } })
+      return practiceTransaction(prisma, async tx => {
+        const v = await tx.practiceVersion.findUnique({ where: { id: request.params.id, problem: { ownerClubId: null } } })
         if (!v) throw notFound('VERSION_NOT_FOUND', 'Version not found')
         if (v.status === 'WITHDRAWN') return { id: v.id, status: v.status }
         const changed = await tx.practiceVersion.updateMany({
@@ -666,6 +674,11 @@ export const practiceRoutes: FastifyPluginAsyncZod = async app => {
       preHandler: [app.requireRole(...operators)],
     },
     async request => {
+      const target = await prisma.practiceJob.findFirst({
+        where: { id: request.params.id, scope: 'PRACTICE', version: { problem: { ownerClubId: null } } },
+        select: { id: true },
+      })
+      if (!target) throw notFound('JOB_NOT_FOUND', 'Practice job not found')
       const executionPolicy = await policy()
       try {
         const job = await rejudgePracticeJob(prisma, {
@@ -690,7 +703,7 @@ export const practiceRoutes: FastifyPluginAsyncZod = async app => {
     { schema: { querystring: pageQuery }, preHandler: [app.requireRole(...operators)] },
     async request => {
       const { page, limit } = request.query
-      const where = { state: 'DEAD_LETTER', scope: 'PRACTICE' }
+      const where = { state: 'DEAD_LETTER' as const, scope: 'PRACTICE' as const, version: { problem: { ownerClubId: null } } }
       const [rows, total] = await Promise.all([
         prisma.practiceJob.findMany({
           where,

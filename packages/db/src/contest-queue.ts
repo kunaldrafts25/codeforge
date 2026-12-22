@@ -255,6 +255,19 @@ export async function rejudgeContestSubmissionTx(
     throw new Error('Submission does not belong to the requested contest')
   }
 
+  const contest = await tx.contest.findUnique({
+    where: { id: oldSub.contestId, ownerClubId: null },
+    select: { id: true },
+  })
+  if (!contest || oldSub.job.scope !== 'CONTEST' || oldSub.job.contestId !== oldSub.contestId ||
+      oldSub.job.versionId !== oldSub.versionId || oldSub.job.ownerId !== oldSub.userId)
+    throw new Error('Contest submission not found')
+  const version = await tx.practiceVersion.findUnique({
+    where: { id: oldSub.versionId, problemId: oldSub.problemId, problem: { ownerClubId: null } },
+    select: { packageHash: true },
+  })
+  if (!version) throw new Error('Contest submission version not found')
+
   // Each original attempt has its own job root. Other attempts on the same
   // problem remain authoritative and continue contributing wrong penalties.
   const rootJobId = oldSub.job.originJobId ?? oldSub.jobId
@@ -268,6 +281,11 @@ export async function rejudgeContestSubmissionTx(
     orderBy: { generation: 'desc' },
     include: { job: true },
   })
+
+  if (!allSubs.length || allSubs.some(sub => sub.versionId !== oldSub.versionId ||
+      sub.job.versionId !== oldSub.versionId || sub.job.scope !== 'CONTEST' ||
+      sub.job.contestId !== oldSub.contestId || sub.job.ownerId !== oldSub.userId))
+    throw new Error('Contest submission lineage is outside its version scope')
 
   // ── P3-R5 fix: idempotent rejudge — if same idempotencyKey was already issued, return it. ──
   const existingRejudge = await tx.contestSubmission.findUnique({
@@ -310,10 +328,6 @@ export async function rejudgeContestSubmissionTx(
   )
 
   // ── P3-R5 fix: always bind the version's packageHash so the worker integrity check passes. ──
-  const version = await tx.practiceVersion.findUniqueOrThrow({
-    where: { id: oldSub.versionId },
-    select: { packageHash: true },
-  })
   const basePolicy = input.policy ?? (oldSub.job?.policy as Record<string, unknown>) ?? {}
   const boundPolicy = { ...basePolicy, packageHash: version.packageHash }
 

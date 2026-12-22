@@ -47,15 +47,15 @@ export async function queueSettlementOperation(operationId: string, input: Opera
   const requestHash = hash(canonical(request))
   return practiceTransaction(prisma, async tx => {
     await tx.$executeRawUnsafe(`SELECT pg_advisory_xact_lock(${LOCK})`)
+    const contest = await tx.contest.findUnique({ where: { id: request.contestId, ownerClubId: null } })
+    if (!contest) throw notFound('CONTEST_NOT_FOUND', 'Contest not found')
     const existing = await tx.contestSettlementJob.findUnique({ where: { operationId } })
     if (existing) {
-      if (existing.requestHash !== requestHash) {
+      if (existing.requestHash !== requestHash || existing.contestId !== contest.id || existing.actorId !== request.actorId) {
         throw conflict('IDEMPOTENCY_CONFLICT', 'Operation key belongs to a different request')
       }
       return publicOperation(existing)
     }
-    const contest = await tx.contest.findUnique({ where: { id: request.contestId } })
-    if (!contest) throw notFound('CONTEST_NOT_FOUND', 'Contest not found')
     const preFinalizationRejudge =
       request.type === 'CORRECTION' &&
       request.submissionId &&
@@ -73,7 +73,9 @@ export async function queueSettlementOperation(operationId: string, input: Opera
       throw conflict('CONTEST_NOT_ENDED', 'Only an ended contest can be finalized')
     }
     if (request.submissionId) {
-      const sub = await tx.contestSubmission.findUnique({ where: { id: request.submissionId } })
+      const sub = await tx.contestSubmission.findUnique({
+        where: { id: request.submissionId, version: { problem: { ownerClubId: null } } },
+      })
       if (!sub || sub.contestId !== contest.id)
         throw conflict('WRONG_CONTEST', 'Submission does not belong to this contest')
     }
@@ -137,7 +139,9 @@ export async function retrySettlementOperation(
 ) {
   return practiceTransaction(prisma, async tx => {
     await tx.$executeRawUnsafe(`SELECT pg_advisory_xact_lock(${LOCK})`)
-    const job = await tx.contestSettlementJob.findUnique({ where: { operationId } })
+    const job = await tx.contestSettlementJob.findUnique({
+      where: { operationId, contestId, contest: { ownerClubId: null } },
+    })
     if (!job || job.contestId !== contestId)
       throw notFound('OPERATION_NOT_FOUND', 'Operation not found')
     if (job.state !== 'DEAD_LETTER' || !job.request || !job.requestHash) {
@@ -150,7 +154,7 @@ export async function retrySettlementOperation(
     const failedJobId = typeof checkpoint.rejudgeJobId === 'string' ? checkpoint.rejudgeJobId : null
     let nextRequest = checkpoint
     if (failedJobId) {
-      const failed = await tx.practiceJob.findUnique({ where: { id: failedJobId } })
+      const failed = await tx.practiceJob.findUnique({ where: { id: failedJobId, contestId, scope: 'CONTEST' } })
       if (
         failed &&
         (['DEAD_LETTER', 'CANCELLED'].includes(failed.state) ||
@@ -193,6 +197,7 @@ async function assertEarlierCorrectionFinished(
   const earlier = await tx.contestSettlementJob.findFirst({
     where: {
       id: { not: job.id },
+      contest: { ownerClubId: null },
       type: { in: ['CORRECTION', 'REPLAY', 'REJUDGE_REPLAY', 'DISQUALIFY_REPLAY'] },
       requestHash: { not: null },
       state: { in: ['QUEUED', 'RUNNING', 'DEAD_LETTER'] },
@@ -220,6 +225,7 @@ export async function processSettlementJobsOnce(workerId = randomUUID()) {
     const now = new Date()
     const candidate = await tx.contestSettlementJob.findFirst({
       where: {
+        contest: { ownerClubId: null },
         OR: [
           { state: 'QUEUED', availableAt: { lte: now } },
           { state: 'RUNNING', leaseUntil: { lte: now } },
@@ -268,6 +274,8 @@ export async function processSettlementJobsOnce(workerId = randomUUID()) {
   }
   try {
     const request = Request.parse(job.request)
+    if (request.contestId !== job.contestId || request.actorId !== job.actorId)
+      throw conflict('OPERATION_SCOPE_MISMATCH', 'Settlement operation scope does not match its request')
     // Rejudge creation and its durable operation checkpoint commit together.
     // A crash afterwards resumes the same replacement instead of creating one.
     if (request.submissionId && !(job.request as Record<string, unknown>).rejudgeJobId) {
@@ -279,7 +287,8 @@ export async function processSettlementJobsOnce(workerId = randomUUID()) {
         async tx => {
           await tx.$executeRawUnsafe(`SELECT pg_advisory_xact_lock(${LOCK})`)
           await checkFence(tx)
-          const contest = await tx.contest.findUniqueOrThrow({ where: { id: request.contestId } })
+          const contest = await tx.contest.findUnique({ where: { id: request.contestId, ownerClubId: null } })
+        if (!contest) throw notFound('CONTEST_NOT_FOUND', 'Contest not found')
           await assertEarlierCorrectionFinished(tx, job, contest)
           const replacement = await rejudgeContestSubmissionTx(tx, {
             submissionId: request.submissionId!,
@@ -305,7 +314,8 @@ export async function processSettlementJobsOnce(workerId = randomUUID()) {
       async tx => {
         await tx.$executeRawUnsafe(`SELECT pg_advisory_xact_lock(${LOCK})`)
         const checkpoint = await checkFence(tx)
-        const contest = await tx.contest.findUniqueOrThrow({ where: { id: request.contestId } })
+        const contest = await tx.contest.findUnique({ where: { id: request.contestId, ownerClubId: null } })
+          if (!contest) throw notFound('CONTEST_NOT_FOUND', 'Contest not found')
         // A later finalization/replay must not publish ratings against a prefix
         // whose correction is already pending. Older corrections run first;
         // the createdAt/id ordering avoids deadlocking same-contest operations.
@@ -313,7 +323,7 @@ export async function processSettlementJobsOnce(workerId = randomUUID()) {
         const checkpointRequest = checkpoint.request as Prisma.JsonObject
         if (typeof checkpointRequest.rejudgeJobId === 'string') {
           const judged = await tx.practiceJob.findUniqueOrThrow({
-            where: { id: checkpointRequest.rejudgeJobId },
+            where: { id: checkpointRequest.rejudgeJobId, contestId: request.contestId, scope: 'CONTEST' },
           })
           if (
             ['DEAD_LETTER', 'CANCELLED'].includes(judged.state) ||
@@ -394,6 +404,7 @@ export async function processSettlementJobsOnce(workerId = randomUUID()) {
       where: {
         id: job.id,
         state: 'RUNNING',
+        contest: { ownerClubId: null },
         workerId,
         fence: job.fence,
       },

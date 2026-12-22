@@ -3,16 +3,24 @@ import Fastify, { type FastifyRequest } from 'fastify'
 import { serializerCompiler, validatorCompiler, type ZodTypeProvider } from 'fastify-type-provider-zod'
 import { forbidden, handleError } from '../errors.js'
 import { contestRoutes } from './contests.js'
+import { practiceRoutes } from './practice.js'
 
 // Synthetic metadata only. No runtime, package, judge or database is started.
 const store = vi.hoisted(() => ({
   contest: { findMany: vi.fn(), findUnique: vi.fn() },
-  practiceVersion: { findMany: vi.fn() },
+  problem:{findUnique:vi.fn(),create:vi.fn()},
+  practiceVersion: { findMany: vi.fn(), findUnique:vi.fn(), updateMany:vi.fn(), count:vi.fn(), create:vi.fn() },
+  practiceJob: { findFirst:vi.fn(), create:vi.fn() },
+  contestSettlementJob: { findUnique:vi.fn(), create:vi.fn(), update:vi.fn() },
+  contestDispute: { findUnique:vi.fn(), update:vi.fn() },
+  auditLog: { create:vi.fn() },
+  $transaction:vi.fn(), $executeRawUnsafe:vi.fn(),
   contestParticipant: { findMany: vi.fn() },
 }))
 vi.mock('@codeforge/db', async importOriginal => ({
   ...await importOriginal<typeof import('@codeforge/db')>(),
   prisma: store,
+  practiceTransaction: async (_db:unknown, fn:(tx:typeof store)=>Promise<unknown>) => fn(store),
 }))
 
 const draftId = '11111111-1111-4111-8111-111111111111'
@@ -59,9 +67,36 @@ describe('legacy global staff contest draft discovery', () => {
     store.contest.findUnique.mockImplementation(async ({ where }) =>
       rows.find(row => (where.id ? row.id === where.id : row.slug === where.slug) &&
         (!Object.hasOwn(where, 'ownerClubId') || row.ownerClubId === where.ownerClubId)) ?? null)
+    const versions = [
+      { id:versionId, problemId, ownerClubId:null, authorId:staffId, status:'DRAFT' },
+      { id:clubVersionId, problemId:clubProblemId, ownerClubId:clubId, authorId:staffId, status:'DRAFT' },
+    ]
     store.practiceVersion.findMany.mockImplementation(async ({ where }) =>
-      [{ id: versionId, problemId, ownerClubId: null }, { id: clubVersionId, problemId: clubProblemId, ownerClubId: clubId }]
-        .filter(v => where.id.in.includes(v.id) && v.ownerClubId === where.problem.ownerClubId))
+      versions.filter(v => (!where.id || where.id.in.includes(v.id)) &&
+        (!where.problem || v.ownerClubId === where.problem.ownerClubId)))
+    store.practiceVersion.findUnique.mockImplementation(async ({where}) =>
+      versions.find(v => v.id===where.id && (!where.problem || v.ownerClubId===where.problem.ownerClubId)) ?? null)
+    store.practiceVersion.count.mockResolvedValue(0)
+    store.practiceVersion.updateMany.mockResolvedValue({count:1})
+    store.$transaction.mockImplementation(async (fn:(tx:typeof store)=>Promise<unknown>) => fn(store))
+    store.problem.findUnique.mockImplementation(async ({where}) => where.slug==='club-problem' ?
+      {id:clubProblemId,ownerClubId:clubId,authorId:staffId} : null)
+    store.$executeRawUnsafe.mockResolvedValue(1)
+    store.contestSettlementJob.findUnique.mockResolvedValue(null)
+    store.practiceJob.findFirst.mockImplementation(async ({where}) =>
+      where.id===clubVersionId && where.version?.problem?.ownerClubId!==null ? {id:clubVersionId} : null)
+    const disputes = [
+      {id:versionId, contestId:draftId, status:'OPEN'},
+      {id:clubVersionId, contestId:clubId, status:'OPEN'},
+    ]
+    store.contestDispute.findUnique.mockImplementation(async ({where}) =>
+      disputes.find(d => {
+        const contest = rows.find(row => row.id===d.contestId)
+        return d.id===where.id && (!where.contest ||
+          (contest?.ownerClubId===where.contest.ownerClubId &&
+          (!where.contest.slug || where.contest.slug===contest?.slug)))
+      }) ?? null)
+    store.contestDispute.update.mockImplementation(async ({where,data}) => ({...disputes.find(d=>d.id===where.id),...data}))
     store.contestParticipant.findMany.mockResolvedValue([])
     app = Fastify().withTypeProvider<ZodTypeProvider>()
     app.setValidatorCompiler(validatorCompiler)
@@ -79,6 +114,7 @@ describe('legacy global staff contest draft discovery', () => {
         throw forbidden('FORBIDDEN', 'Insufficient permissions')
     })
     await app.register(contestRoutes, { prefix: '/contests' })
+    await app.register(practiceRoutes, { prefix: '/practice' })
   })
   afterEach(async () => { await app.close() })
 
@@ -135,4 +171,85 @@ describe('legacy global staff contest draft discovery', () => {
     rows[0].manifests = [{ ...manifest, contestId: clubId, problems: [] }]
     expect((await app.inject({ url: '/contests/staff/'+draftId, headers: adminHeaders })).statusCode).toBe(404)
   })
+
+  it('denies club-owned global staff contest mutations by both id and slug before side effects', async () => {
+    const hash = 'a'.repeat(64)
+    const reason = 'Synthetic scoped mutation reason'
+    const requests = [
+      {url:'/contests/staff/'+clubId+'/seal',payload:{rightsConfirmed:true,manifestHash:hash}},
+      {url:'/contests/club-draft/seal',payload:{rightsConfirmed:true,manifestHash:hash}},
+      {url:'/contests/staff/'+clubId+'/finalize',payload:{idempotencyKey:versionId}},
+      {url:'/contests/club-draft/finalize',payload:{idempotencyKey:versionId}},
+      {url:'/contests/staff/'+clubId+'/correct',payload:{idempotencyKey:versionId,reason,submissionId:versionId}},
+      {url:'/contests/staff/'+clubId+'/replay',payload:{idempotencyKey:versionId,reason}},
+      {url:'/contests/club-draft/replay',payload:{idempotencyKey:versionId,reason}},
+      {url:'/contests/staff/'+clubId+'/operations/'+versionId+'/retry',payload:{reason}},
+      {url:'/contests/club-draft/submissions/'+versionId+'/rejudge',payload:{reason,idempotencyKey:versionId}},
+    ]
+    for (const item of requests) {
+      const response = await app.inject({method:'POST',headers:adminHeaders,...item})
+      expect(response.statusCode,item.url).toBe(404)
+      expect((await app.inject({method:'POST',headers:nonStaffHeaders,...item})).statusCode).toBe(403)
+    }
+    expect((await app.inject({method:'PUT',url:'/contests/club-draft/manifest',headers:adminHeaders,
+      payload:{problems:[{label:'A',problemId,versionId,points:100}]}})).statusCode).toBe(404)
+    expect(store.contestSettlementJob.create).not.toHaveBeenCalled()
+    expect(store.contestSettlementJob.update).not.toHaveBeenCalled()
+    expect(store.auditLog.create).not.toHaveBeenCalled()
+  })
+
+  it('resolves only a dispute matching its global contest slug/id, not a foreign or club dispute', async () => {
+    const payload = {status:'DISMISSED',resolutionReason:'Synthetic reviewed dispute'}
+    for (const url of ['/contests/staff/disputes/'+clubVersionId+'/resolve',
+      '/contests/global-draft/disputes/'+clubVersionId+'/resolve',
+      '/contests/global-published/disputes/'+versionId+'/resolve']) {
+      expect((await app.inject({method:'POST',url,headers:adminHeaders,payload})).statusCode).toBe(404)
+    }
+    expect(store.contestDispute.update).not.toHaveBeenCalled()
+    expect((await app.inject({method:'POST',url:'/contests/global-draft/disputes/'+versionId+'/resolve',
+      headers:adminHeaders,payload})).statusCode).toBe(200)
+    expect(store.contestDispute.update.mock.calls[0]?.[0].where).toEqual({id:versionId})
+  })
+
+  it('denies global practice staff read, validate, publish, withdraw and job rejudge for club-owned versions', async () => {
+    const hash = 'a'.repeat(64)
+    const reason = 'Synthetic scoped mutation reason'
+    expect((await app.inject({url:'/practice/staff/versions/'+clubVersionId,headers:adminHeaders})).statusCode).toBe(404)
+    const requests = [
+      {url:'/practice/staff/versions/'+clubVersionId+'/validate',payload:{}},
+      {url:'/practice/staff/versions/'+clubVersionId+'/publish',payload:{rightsConfirmed:true,rightsBasis:reason,packageHash:hash}},
+      {url:'/practice/staff/versions/'+clubVersionId+'/withdraw',payload:{reason}},
+      {url:'/practice/staff/jobs/'+clubVersionId+'/rejudge',payload:{reason,idempotencyKey:versionId}},
+    ]
+    for (const item of requests) {
+      expect((await app.inject({method:'POST',headers:adminHeaders,...item})).statusCode,item.url).toBe(404)
+      expect((await app.inject({method:'POST',headers:nonStaffHeaders,...item})).statusCode).toBe(403)
+    }
+    expect(store.practiceVersion.updateMany).not.toHaveBeenCalled()
+    expect(store.practiceJob.create).not.toHaveBeenCalled()
+    expect(store.auditLog.create).not.toHaveBeenCalled()
+  })
+
+
+  it('does not create a global version on a club slug or assign a club version to a global contest', async () => {
+    const pkg = {title:'Synthetic sum',statementMd:'Add two numbers',constraints:'Small integers',
+      inputFormat:'Two integers',outputFormat:'Their sum',difficultyBand:'easy',tags:['math'],
+      mode:'STDIO',signature:null,languages:['python'],limits:{timeMs:1000,memoryKb:65536,outputKb:16},
+      checker:{kind:'exact'},cases:[{input:'1 2',output:'3',sample:true},{input:'3 4',output:'7',sample:false}],
+      references:[{language:'python',code:'print(sum(map(int,input().split())))',complexity:'O(1)'}],
+      rightsBasis:'Original disposable test fixture'}
+    expect((await app.inject({method:'POST',url:'/practice/staff/versions',headers:adminHeaders,
+      payload:{slug:'club-problem',package:pkg}})).statusCode).toBe(404)
+    expect(store.problem.create).not.toHaveBeenCalled()
+    expect(store.practiceVersion.create).not.toHaveBeenCalled()
+    const problems = [{label:'A',problemId:clubProblemId,versionId:clubVersionId,points:100}]
+    expect((await app.inject({method:'POST',url:'/contests/staff/drafts',headers:adminHeaders,
+      payload:{title:'Synthetic draft',slug:'another-draft',startTime:'2027-01-02T12:00:00Z',
+        endTime:'2027-01-02T13:00:00Z',registrationOpensAt:'2027-01-01T12:00:00Z',
+        registrationClosesAt:'2027-01-02T11:00:00Z',capacity:100,isRated:false,problems}})).statusCode).toBe(404)
+    expect((await app.inject({method:'PUT',url:'/contests/global-draft/manifest',headers:adminHeaders,
+      payload:{problems}})).statusCode).toBe(409)
+    expect(store.auditLog.create).not.toHaveBeenCalled()
+  })
+
 })
