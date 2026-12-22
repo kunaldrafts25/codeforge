@@ -50,6 +50,11 @@ SQL
 }
 [[ "$(readCounts)" == '11|0|0' ]] || { echo 'Expected 11 migrated, no runtime or job fixtures' >&2; exit 1; }
 pnpm --filter @codeforge/api typecheck
-pnpm --filter @codeforge/api exec tsx scripts/verify-identity-nat.ts
+case "${CODEFORGE_NAT_EXPERIMENT:-0}" in
+  0) fixture=verify-identity-nat.ts ;;
+  1) fixture=verify-identity-nat-experiment.ts ;;
+  *) echo 'Invalid fixture experiment option' >&2; exit 1 ;;
+esac
+pnpm --filter @codeforge/api exec tsx "scripts/$fixture"
 [[ "$(readCounts)" == '11|0|0' ]] || { echo 'Fixture must not admit or run jobs' >&2; exit 1; }
-echo 'PASS: measured unchanged IP baseline with real auth and disposable PostgreSQL; no fairness enforcement or live traffic.'
+echo 'PASS: guarded synthetic admission fixture; no live traffic or production policy change.'

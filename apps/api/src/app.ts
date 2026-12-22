@@ -32,7 +32,11 @@ import { practiceRoutes } from './routes/practice.js'
 import { createRateTelemetry } from './observability/rate-telemetry.js'
 import { createIdentityRateShadow, disabledIdentityShadow } from './observability/identity-rate-shadow.js'
 
-export async function buildApp() {
+import { assertNatFixtureGuard, createNatFixtureAdmission } from './observability/nat-fixture-admission.js'
+
+export async function buildApp(options: { natFixtureExperiment?: true } = {}) {
+  if(options.natFixtureExperiment) assertNatFixtureGuard()
+  const experiment=options.natFixtureExperiment?createNatFixtureAdmission():null
   const config = loadConfig()
 
   if (config.SENTRY_DSN) {
@@ -94,6 +98,7 @@ export async function buildApp() {
 
   await app.register(cookie, { secret: config.CSRF_SECRET })
 
+  if(experiment) app.addHook('onRequest',experiment.preAdmission)
   await app.register(rateLimit, {
     global: true,
     max: 100,
@@ -101,6 +106,7 @@ export async function buildApp() {
     skipOnError: true,
     keyGenerator: req => req.ip,
     onExceeded: request => rateTelemetry.noteHttpThrottle(request),
+    ...(experiment ? { allowList: experiment.skipOriginalIpForVerifiedRead } : {}),
   })
 
   await app.register(sensible)
@@ -124,6 +130,7 @@ export async function buildApp() {
 
   // ── Auth (sets req.user from cookie) ───────────────────────────────────
   await app.register(authPlugin)
+  if(experiment) app.addHook('preHandler',experiment.requireFreshActor)
 
   app.addHook('preHandler', async (request, reply) => {
     const method = request.method.toUpperCase()

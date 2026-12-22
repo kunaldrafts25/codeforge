@@ -16,7 +16,7 @@ declare module 'fastify' {
   }
 }
 
-async function readUserFromCookie(request: FastifyRequest): Promise<void> {
+export async function readUserFromCookie(request: FastifyRequest): Promise<void> {
   const token = request.cookies[ACCESS_COOKIE]
   if (!token) return
   try {
