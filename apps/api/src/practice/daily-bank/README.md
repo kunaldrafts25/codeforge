@@ -1,0 +1,107 @@
+# Daily release-bank candidate planner
+
+This is an isolated read-only internal planner, **not a published challenge,
+a verified live bank, a scheduler, an API, or an award system**. Native Node
+unit tests use synthetic metadata only; the Prisma adapter shape was
+source-inspected, not generated-client/build or DB tested. It is not imported
+by the API entry point.
+
+Reviewed exact base `86982a5ce174ca3f5b93876fbe01cd188fb0991c`:
+
+- `packages/db/prisma/schema.prisma`, blob
+  `113f3f41fb36de6326b0f6d895ddcee4fc8a7e4d`.
+- `apps/api/src/routes/practice.ts`, blob
+  `1dc73f166ca15c22673696607a6657318f4e94af`.
+- `apps/api/src/practice/package.ts`, blob
+  `724062f88c759b5ddde9e954d96041bc6603a414`.
+- `apps/api/src/routes/quiz/index.ts`, blob
+  `0283e279216dcf30944d27572e6bdd7acfccbf74`.
+
+Existing publication requires an independent reviewer, rights confirmation,
+executed validation evidence for the exact package and current runtime
+policy, accepted validation jobs for references, and writes a publication
+audit event. Older versions become withdrawn. The planner only considers
+actually persisted metadata from that workflow: current version,
+PUBLISHED status, no withdrawal, approval/publication at or before UTC day
+opening, independent reviewer, rights basis, matching package/policy hashes,
+validation job identities and public global parent Problem. The query and
+selector both enforce `ownerClubId: null`, never treating a club's public
+flag as global permission. The separate existing public practice route
+should independently receive a tenant access review; do not reuse it
+without verifying global scope. The planner does not access the private
+package, solutions, hidden tests, editorial, or answers at all.
+
+`prepareDailyCandidate(tx, now, policyHash)` accepts only a trusted API
+server's transaction client, server-derived UTC instant, and policy hash
+from the existing verified execution-availability mechanism. The helper
+reads exact schema model fields from `practiceVersion.findMany` and
+`dailyChallenge.findMany`. The caller would need a serializable complete
+read, genuine runtime authority, no client input, an independently
+authenticated scheduler/operator, publish evidence verification (including
+the underlying validation jobs and audit event), and transaction-level
+recheck of current validity when scheduling. Those authority checks are
+not simulated by the selector. A forged array can pass structural metadata
+checks, which is why every result explicitly says private candidate only,
+authority not verified and no public exposure. It cannot create records.
+The candidate card is allowlisted metadata only; no reviewer or validation
+evidence is returned.
+
+One UTC day and deterministic rotating generic topic, SHA256 stable ordering,
+unused canonical Problem IDs from complete past and reserved assignment
+history, and an alternate generic topic only from another eligible public
+release. Never use new AI drafts, a club's private version, a repeat,
+unvalidated content, fake catalog data, or an invented fallback. Both the
+store adapter and pure selector enforce bounded maximum bank (10,000) and
+history (3,660), deliberately rejecting over-cap instead of truncating.
+Existing assigned day returns unavailable; no silent replacement, no point
+reward. If store is unavailable, the error propagates to a future safe
+503 response, not a fake exception-free candidate.
+
+## Existing schema blockers
+
+The current DailyChallenge has only a date primary key and problemId, not a
+version FK, policy/provenance receipt, immutable content hash, authorization
+event, or assignment publication timestamp. A date row cannot prove which
+immutable release was actually assigned. Therefore the planner refuses to
+reinterpret it as a real current-day challenge.
+
+QuizQuestion and QuizTest are mutable rows with club ownership; QuizTestItem
+is a mutable association. QuizResponse's scoringSnapshot is frozen at an
+attempt, not an independently published immutable test release bank. Even a
+published test's reviewedAt does not give the required immutable shared
+assignment. No objective quiz daily challenge is selected in this module.
+
+## Before real user-facing daily functionality
+
+1. Add a separately reviewed migration for immutable daily assignment
+   identity, release version, global scope, UTC publication time, release
+   policy and verified publication evidence. Use an idempotent single-day
+   unique constraint plus canonical activity non-repeat uniqueness; transaction
+   must verify all current release conditions and rights before committing.
+   Do not retrofit old rows into version-bound evidence without real audit.
+2. Complete judge worker/sandbox verification and the authorized release
+   bank; use current validated versions only. Recheck the execution policy
+   and release status, including revocation, before exposing play actions.
+3. Build immutable authorized objective quiz releases with quiz/test item
+   snapshots, rights and ownership checks; public preview is allowlisted.
+4. Capability endpoint should truthfully distinguish disabled runtime,
+   no qualified unused bank, and verified persisted assignment. A server
+   GET for today reads only a verified global version-bound assignment;
+   never generates a draft or writes schedule state. For missing or revoked
+   assignment, display an honest unavailable state, link to verified
+   existing public practice only if safe and accessible, and do not label
+   fallback as daily award. Avoid exposing private reason metadata
+   or untrusted content through route responses. Sanitize Markdown at
+   display boundaries and verify the public practice route's scope and
+   projection before linking.
+5. Connect independently authorized accepted attempt and completed objective
+   receipts to the personal progress contract in a transaction; no points
+   for generation, presentation, retry or fake completion, preserve real
+   contest rating ledger. Test cross-tenant, forged metadata, exhausted bank,
+   policy changes, scheduler concurrency, clock cutoff, withdrawn version,
+   database outages, read-only capabilities, UI and accessibility.
+
+Local command: `node --test apps/api/src/practice/daily-bank/daily-bank.test.mjs`.
+The local review ran native Node tests from read-only in-memory exact source
+with local import relocated to a data URL, using synthetic store mocks only.
+No database connection, paid resources, deployment or hosted CI.
