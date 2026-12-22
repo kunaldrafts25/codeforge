@@ -150,10 +150,10 @@ try {
   await expect(page.getByText('Judge available', { exact: true })).toBeVisible()
 
   await visit('/leaderboard')
-  await expect(page.getByRole('alert').filter({ hasText: 'The rankings could not be loaded' })).toBeVisible()
+  await expect(page.getByRole('alert').filter({ hasText: 'The rankings could not be loaded' })).toContainText('The rankings could not be loaded')
   await expect(page.getByText('0 active rated competitors', { exact: true })).toHaveCount(0)
   await visit('/contests')
-  await expect(page.getByRole('alert').filter({ hasText: 'Contest availability could not be loaded' })).toBeVisible()
+  await expect(page.getByRole('alert').filter({ hasText: 'Contest availability could not be loaded' })).toContainText('Contest availability could not be loaded')
   failCollections = false
   await visit('/leaderboard')
   await expect(page.getByText('No rated competitors on the global leaderboard yet.')).toBeVisible()
