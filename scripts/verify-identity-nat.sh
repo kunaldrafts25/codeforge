@@ -4,6 +4,16 @@ cd "$(dirname "$0")/.."
 [[ $# == 0 && ${CODEFORGE_NAT_FIXTURE:-} == 1 ]] || {
   echo 'Explicit disposable NAT fixture opt-in required' >&2; exit 1;
 }
+if [[ ${GITHUB_ACTIONS:-} == true ]]; then
+  [[ ${GITHUB_EVENT_NAME:-} == push && ${GITHUB_REPOSITORY:-} == kunaldrafts25/codeforge &&
+     ${GITHUB_REF:-} == refs/heads/develop/codeforge-campus ]] || {
+    echo 'Expected exact CodeForge development push context' >&2; exit 1;
+  }
+fi
+# Never provision a fixture through a remotely configured Docker daemon.
+unset DOCKER_CONTEXT DOCKER_HOST DOCKER_TLS_VERIFY DOCKER_CERT_PATH
+export DOCKER_HOST=unix:///var/run/docker.sock
+[[ -S /var/run/docker.sock ]] || { echo 'Local Docker socket required' >&2; exit 1; }
 unset FORGE_JUDGE_ENGINE FORGE_TOOLCHAIN_IMAGE FORGE_TEST_FAULT FORGE_TEST_JOB FORGE_TEST_POSTGRES
 suffix="$(openssl rand -hex 16)"
 project="codeforge-nat-$suffix"
