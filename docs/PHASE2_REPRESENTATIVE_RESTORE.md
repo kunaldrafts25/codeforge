@@ -1,0 +1,52 @@
+# Representative actual Phase 2 browser and logical restore fixture
+
+This isolated fixture addresses the browser/restore portion that did not
+finish in acceptance run 51078052868. That run at commit
+`363288e5caa68470f9f5bd647475b30cfe5d0bf4` did complete the actual
+1000/1000 accepted isolated execution capacity test, worker recovery and
+real practice browser. The disposable database was removed after the later
+Phase 1 browser failure. A new representative fixture **cannot establish
+restore of that exact 1000-job database**.
+
+`scripts/verify-phase2-browser-restore.sh` deliberately does not reduce or
+replace the original full acceptance script. It requires an explicitly
+opted-in, freshly prepared disposable gVisor engine from the existing
+`scripts/setup-judge.sh` and verifies the boundary via the existing doctor.
+The enclosing test runner owns engine cleanup. Run only on an authorized
+disposable test runner with the pinned dependencies and Playwright Chromium
+installed, not on a production/host judge or a shared database:
+
+    source scripts/setup-judge.sh
+    CODEFORGE_PHASE2_BROWSER_RESTORE_FIXTURE=1 bash scripts/verify-phase2-browser-restore.sh
+
+Use the qualification workflow's scoped engine/archive cleanup trap around
+both commands. No production environment file, account credential, outbound
+mail provider, artifact upload, or deployment is used.
+
+The script creates a fresh random loopback PostgreSQL project/database and
+local synthetic secrets, applies all 11 migrations, seeds original synthetic
+fixtures, and waits for actual worker readiness. It runs the existing real
+practice author/reviewer/candidate browser fixture, stops its own worker and
+explicitly disables practice execution before the existing Phase 1 and
+disabled practice browser fixtures. It checks that actual accepted validation
+and submission receipts exist before doing a logical pg_dump/pg_restore into
+a second disposable database. No candidate source is run outside the
+isolated judge.
+
+The fingerprint enumerates exactly all 47 Prisma models plus the migration
+ledger, requires all 11 migrations have completed, and hashes every row as
+canonical PostgreSQL JSONB UTF-8 with stable settings. Each table's SHA-256
+is calculated over sorted fixed-length row digests; duplicate rows still
+contribute independently. It returns only table names, counts, sizes and
+hashes. Oversized or missing tables fail closed (10,000 rows or 32 MiB per
+table, 2 MiB per row, 100,000 rows/64 MiB across the fixture). It includes
+Club, ClubMembership, DailyChallenge, DailyPracticeAssignment and
+DailyPracticeWithdrawal even when empty: equality of empty fixture tables
+does not itself certify nonempty club/daily lifecycle restoration. The
+independent daily and club database fixtures remain separate evidence.
+
+Source review confirmed the 48 expected table names exactly match tables
+created by the 11 migrations and the Prisma models plus migration ledger.
+Bash syntax passed; actual PostgreSQL execution, real browser and restore
+are pending the authorized test-only run. No launch or production approval
+is implied.
