@@ -1,7 +1,8 @@
 'use client'
 
-import { createContext, useCallback, useContext, useEffect, useState, type ReactNode } from 'react'
+import { createContext, useCallback, useContext, useEffect, useRef, useState, type ReactNode } from 'react'
 import { api, ensureCsrf } from './api'
+import { createSessionReadGate } from './auth-session-read'
 
 interface User {
   id: string
@@ -44,29 +45,38 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   const [loading, setLoading] = useState(true)
   const [csrfReady, setCsrfReady] = useState(false)
 
-  const refresh = useCallback(async () => {
+  const sessionGate = useRef(createSessionReadGate()).current
+  const readUser = useCallback(async (read: {signal:AbortSignal;current:()=>boolean}) => {
     try {
-      const res = await api.get('/auth/me')
-      setUser(res.data.user)
+      const res = await api.get('/auth/me', { signal: read.signal })
+      if (read.current()) setUser(res.data.user)
     } catch {
-      setUser(null)
+      if (read.current()) setUser(null)
     }
   }, [])
 
-  useEffect(() => {
-    void (async () => {
-      const ready = await bootstrapCsrf()
-      await refresh()
-      setCsrfReady(ready)
-      setLoading(false)
-    })()
-  }, [refresh])
+  const refresh = useCallback(() => sessionGate.read(readUser), [sessionGate, readUser])
 
-  const login = async (email: string, password: string) => {
+  useEffect(() => {
+    const dispose = sessionGate.mount()
+    // One bootstrap including CSRF and session observation, not a cached user.
+    // Strict-mode replay joins the pending request instead of issuing another.
+    void sessionGate.read(async read => {
+      const ready = await bootstrapCsrf()
+      if (!read.current()) return
+      await readUser(read)
+      if (read.current()) {
+        setCsrfReady(ready)
+        setLoading(false)
+      }
+    })
+    return dispose
+  }, [sessionGate, readUser])
+
+  const login = (email: string, password: string) => sessionGate.mutate(async () => {
     await bootstrapCsrf()
     await api.post('/auth/login', { email, password })
-    await refresh()
-  }
+  }, refresh)
 
   const register = async (email: string, username: string, password: string) => {
     await bootstrapCsrf()
@@ -74,10 +84,10 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     // Registration does NOT log the user in — email verification gate.
   }
 
-  const logout = async () => {
+  const logout = () => sessionGate.mutate(async () => {
     await api.post('/auth/logout').catch(() => undefined)
     setUser(null)
-  }
+  })
 
   return (
     <AuthContext.Provider value={{ user, loading, csrfReady, refresh, login, register, logout }}>

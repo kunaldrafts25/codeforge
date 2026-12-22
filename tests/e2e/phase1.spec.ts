@@ -405,6 +405,7 @@ test('review, mail, candidate resume, isolated score, withdrawal and access rule
       let lastCsrfStatus: number | null = null
       let lastLoginStatus: number | null = null
       let lastMeStatus: number | null = null
+      const meResponses: Response[] = []
       let loginRequestObserved = false
       const observeReplacementRequest = (request: Request) => {
         const url = new URL(request.url())
@@ -417,7 +418,10 @@ test('review, mail, candidate resume, isolated score, withdrawal and access rule
         if (url.origin !== apiOrigin) return
         if (url.pathname === '/api/auth/csrf' && method === 'GET') lastCsrfStatus = response.status()
         else if (url.pathname === '/api/auth/login' && method === 'POST') lastLoginStatus = response.status()
-        else if (url.pathname === '/api/auth/me' && method === 'GET') lastMeStatus = response.status()
+        else if (url.pathname === '/api/auth/me' && method === 'GET') {
+          lastMeStatus = response.status()
+          if (meResponses.length < 8) meResponses.push(response)
+        }
         else return
         console.log(JSON.stringify({event:'phase1.replacement_auth_response',method,path:url.pathname,status:response.status()}))
       }
@@ -435,6 +439,7 @@ test('review, mail, candidate resume, isolated score, withdrawal and access rule
       try {
         const navigateAndObserveBootstrap = async () => {
           lastCsrfStatus = lastLoginStatus = lastMeStatus = null
+          meResponses.length = 0
           loginRequestObserved = false
           const [csrfResponse,navigation] = await Promise.all([
             expiredPage.waitForResponse(response => {
@@ -474,6 +479,23 @@ test('review, mail, candidate resume, isolated score, withdrawal and access rule
         // completion of /auth/me. Never fill or submit server-rendered controls.
         const signIn = expiredPage.getByRole('button',{name:'Sign In',exact:true})
         await expect(signIn).toBeEnabled({timeout:20_000})
+        expect(meResponses.length,'One real session GET per mounted bootstrap').toBe(1)
+        const observedSession = meResponses[0]!
+        if (observedSession.status() === 429 && !recoveredBootstrap) {
+          const code = await safeAuthCode(observedSession)
+          const retryAfter = observedSession.headers()['retry-after'] ?? ''
+          expect(code,'Session GET must not retry account lock').not.toBe('ACCOUNT_LOCKED')
+          expect(/^(?:[1-9]|[1-5][0-9]|60)$/.test(retryAfter),
+            `Session GET 429 (${code}) requires explicit bounded Retry-After`).toBe(true)
+          expect(loginRequestObserved,'No credential POST before verified revoked session').toBe(false)
+          console.log(JSON.stringify({event:'phase1.replacement_session_throttle',status:429,seconds:Number(retryAfter)}))
+          await expiredPage.waitForTimeout(Number(retryAfter)*1000+250)
+          recoveredBootstrap = true
+          bootstrap = await navigateAndObserveBootstrap()
+          expect(bootstrap.status(),'Fresh actual bootstrap CSRF GET must succeed').toBe(200)
+          await expect(signIn).toBeEnabled({timeout:20_000})
+          expect(meResponses.length,'One real session GET after fresh bootstrap').toBe(1)
+        }
         expect(lastMeStatus,'Revoked session must be logged out after bootstrap').toBe(401)
         expect(loginRequestObserved).toBe(false)
         milestone('replacement-login-ready')
