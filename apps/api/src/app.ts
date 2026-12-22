@@ -29,6 +29,7 @@ import { leaderboardRoutes } from './routes/leaderboard.js'
 import { adminRoutes } from './routes/admin.js'
 import { quizRoutes } from './routes/quiz/index.js'
 import { practiceRoutes } from './routes/practice.js'
+import { createRateTelemetry } from './observability/rate-telemetry.js'
 
 export async function buildApp() {
   const config = loadConfig()
@@ -52,6 +53,21 @@ export async function buildApp() {
   app.setValidatorCompiler(validatorCompiler)
   app.setSerializerCompiler(serializerCompiler)
 
+  // Bounded process-local diagnostics only. Admission/rate policy is unchanged.
+  // Register route metadata before plugins/routes; never use request.url or IP.
+  const rateTelemetry = createRateTelemetry()
+  app.decorate('rateTelemetrySnapshot', rateTelemetry.snapshot)
+  app.addHook('onRoute', route => rateTelemetry.registerRoute(route.method, route.url))
+  app.addHook('onSend', async (request, reply, payload) => {
+    if (reply.statusCode === 429) {
+      reply.header('x-codeforge-rate-limit-source', rateTelemetry.rateSource(request))
+    }
+    return payload
+  })
+  app.addHook('onResponse', async (request, reply) => {
+    rateTelemetry.observeCompleted(request, reply.statusCode)
+  })
+
   // ── Core security plugins ──────────────────────────────────────────────
   await app.register(helmet, {
     contentSecurityPolicy: {
@@ -69,6 +85,10 @@ export async function buildApp() {
   await app.register(cors, {
     origin: [config.FRONTEND_URL, config.ADMIN_URL],
     credentials: true,
+    // Trusted browser origins can read existing throttle headers and the
+    // additive source diagnostic; no origin/credential policy changes.
+    exposedHeaders: ['retry-after', 'x-ratelimit-limit', 'x-ratelimit-remaining',
+      'x-ratelimit-reset', 'x-codeforge-rate-limit-source'],
   })
 
   await app.register(cookie, { secret: config.CSRF_SECRET })
@@ -79,6 +99,7 @@ export async function buildApp() {
     timeWindow: '1 minute',
     skipOnError: true,
     keyGenerator: req => req.ip,
+    onExceeded: request => rateTelemetry.noteHttpThrottle(request),
   })
 
   await app.register(sensible)
@@ -126,7 +147,10 @@ export async function buildApp() {
   await app.register(swaggerUI, { routePrefix: '/api/docs' })
 
   // ── Error handler ──────────────────────────────────────────────────────
-  app.setErrorHandler(handleError)
+  app.setErrorHandler((error, request, reply) => {
+    rateTelemetry.noteError(request, error)
+    return handleError(error, request, reply)
+  })
 
   // ── Health ─────────────────────────────────────────────────────────────
   app.get('/api/health', async () => ({ status: 'ok', timestamp: new Date().toISOString() }))
