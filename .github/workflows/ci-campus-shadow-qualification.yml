@@ -1,9 +1,9 @@
 # One reviewed branch-only public-repository qualification. No user secrets,
 # artifact/cache storage, manual dispatch, PR jobs, deployment or publishing.
-# Stage: learner hub verified data and existing private history regression.
+# Stage: contest discovery, registration presentation and existing learner regressions.
 # No actual campus fairness claim. Separate existing scanner lane is unchanged.
 # A successful run qualifies these tests only; not a release/security clearance.
-name: Campus learner hub test-only qualification
+name: Campus contest discovery test-only qualification
 on:
   push:
     branches: ['develop/codeforge-campus']
@@ -13,7 +13,7 @@ permissions:
   contents: read
 
 concurrency:
-  group: campus-learner-hub-normal-qualification
+  group: campus-contest-discovery-normal-qualification
   cancel-in-progress: false
 
 env:
@@ -108,7 +108,7 @@ jobs:
         env:
           NEXT_PUBLIC_API_URL: http://127.0.0.1:18921/api
       - run: pnpm exec playwright install --with-deps chromium
-      - name: Actual local learner hub and history browsers with synthetic intercepted API
+      - name: Actual local contest, learner hub and history browsers with synthetic intercepted API
         shell: bash
         run: |
           set -euo pipefail
@@ -129,3 +129,4 @@ jobs:
           [[ "$ready" == 1 ]] || { echo 'Local Next history route unavailable' >&2; exit 1; }
           node apps/web/scripts/verify-practice-history-ui.mjs
           node apps/web/scripts/verify-student-hub-ui.mjs
+          node apps/web/scripts/verify-contest-discovery-ui.mjs

@@ -8,16 +8,14 @@ import { isAxiosError } from 'axios'
 import { beginStandings, boundedRetrySeconds, emptyStandings, finishStandings,
   parseStandings, problemCell, visibleStandings } from '@/lib/contest-standings'
 import { cn } from '@/lib/utils'
-import { logger } from '@/lib/logger'
 import { useAuth } from '@/lib/auth'
+import { parseContestSummary, isUtcInstant, registrationState, registrationErrorMessage, canRequestWithdrawal, schedulePhase, statusLabel, utcDate, type ContestSummary } from '@/lib/contest-discovery'
+import styles from '../contest.module.css'
 import { Admin, type PracticeSignature } from '@codeforge/shared'
 import {
-  Clock,
   Trophy,
-  ChevronRight,
   ShieldCheck,
   CheckCircle2,
-  AlertTriangle,
   Send,
   Flag,
   RotateCcw,
@@ -41,26 +39,19 @@ interface ContestProblem {
   solved?: boolean
 }
 
-interface Contest {
-  id: string
-  slug: string
-  title: string
-  description: string
-  format: string
-  startTime: string
-  endTime: string
-  freezeAt: string | null
-  isRated: boolean
-  divisionMin: number | null
-  divisionMax: number | null
-  capacity: number
-  participantCount: number
-  isRegistered: boolean
-  isDisqualified: boolean
-  problems: ContestProblem[]
-}
+type Contest = ContestSummary & { serverTime: string; problems: ContestProblem[] }
 
 export default function ContestDetailPage() {
+  const { slug } = useParams()
+  const { user, loading } = useAuth()
+  if (loading) return <div className={styles.wrap}><p className={styles.state} role="status">Loading contest details…</p></div>
+  if (typeof slug !== 'string') return <div className={styles.wrap}><p className={styles.state} role="alert">Contest not found.</p></div>
+  // No previous participant's private problem state survives an account or
+  // contest change. Server authorization remains the authority.
+  return <ContestDetail key={slug+':'+(user?.id??'guest')} />
+}
+
+function ContestDetail() {
   const { slug } = useParams()
   const { user, loading: authLoading } = useAuth()
   const selectedLabel = useRef<string | null>(null)
@@ -77,8 +68,10 @@ export default function ContestDetailPage() {
   const [loading, setLoading] = useState(true)
   const [activeTab, setActiveTab] = useState<'problems' | 'standings' | 'disputes'>('problems')
   const [selectedProblem, setSelectedProblem] = useState<ContestProblem | null>(null)
-  const [timeLeft, setTimeLeft] = useState('')
-  const [status, setStatus] = useState<'upcoming' | 'running' | 'ended'>('upcoming')
+  const [detailError, setDetailError] = useState('')
+  const [serverNow, setServerNow] = useState(0)
+  const serverAnchor = useRef({ epoch:0, monotonic:0 })
+  const detailSerial = useRef(0)
   const [busy, setBusy] = useState(false)
   const [actionError, setActionError] = useState('')
   const [actionNotice, setActionNotice] = useState('')
@@ -140,11 +133,19 @@ export default function ContestDetailPage() {
   )
 
   const fetchContest = useCallback(async () => {
-    if (authLoading) return
+    if (authLoading || typeof slug !== 'string') return
+    const serial = ++detailSerial.current
     try {
       const res = await api.get(`/contests/${slug}`)
-      const nextContest = res.data as Contest
+      if (serial !== detailSerial.current) return
+      const summary = parseContestSummary(res.data)
+      if (summary.slug !== slug || !isUtcInstant(res.data.serverTime) || !Array.isArray(res.data.problems)) throw new Error('Contest details unavailable')
+      const nextContest: Contest = { ...summary, serverTime:res.data.serverTime, problems:res.data.problems }
+      const epoch = Date.parse(nextContest.serverTime)
+      serverAnchor.current = { epoch, monotonic:performance.now() }
+      setServerNow(epoch)
       setContest(nextContest)
+      setDetailError('')
       const identity = `${slug}:${user?.id ?? 'guest'}`
       if (nextContest.problems?.length) {
         if (loadedIdentity.current !== identity || !selectedLabel.current) {
@@ -156,9 +157,10 @@ export default function ContestDetailPage() {
         }
       }
     } catch (err) {
-      logger.error('Failed to fetch contest:', err)
+      if (serial === detailSerial.current) setDetailError(isAxiosError(err) && err.response?.status === 404
+        ? 'Contest not found.' : 'Contest details could not be verified. Try again.')
     } finally {
-      setLoading(false)
+      if (serial === detailSerial.current) setLoading(false)
     }
   }, [slug, authLoading, user?.id, openProblem])
 
@@ -231,47 +233,26 @@ export default function ContestDetailPage() {
 
   useEffect(() => {
     if (!contest) return
-
-    const updateTime = () => {
-      const now = Date.now()
-      const start = new Date(contest.startTime).getTime()
-      const end = new Date(contest.endTime).getTime()
-
-      if (now < start) {
-        setStatus('upcoming')
-        setTimeLeft(formatTime(start - now))
-      } else if (now > end) {
-        setStatus('ended')
-        setTimeLeft('Contest ended')
-      } else {
-        setStatus('running')
-        setTimeLeft(formatTime(end - now))
-      }
-    }
-
-    updateTime()
-    const interval = setInterval(updateTime, 1000)
-    return () => clearInterval(interval)
+    // Use elapsed monotonic time from the actual server clock snapshot only
+    // for UI guidance; the server still decides admission and deadlines.
+    const timer = setInterval(() => {
+      const anchor = serverAnchor.current
+      setServerNow(anchor.epoch + Math.max(0, performance.now() - anchor.monotonic))
+    }, 1000)
+    return () => clearInterval(timer)
   }, [contest])
-
-  const formatTime = (ms: number) => {
-    if (ms <= 0) return '00:00:00'
-    const hours = Math.floor(ms / (1000 * 60 * 60))
-    const mins = Math.floor((ms % (1000 * 60 * 60)) / (1000 * 60))
-    const secs = Math.floor((ms % (1000 * 60)) / 1000)
-    return `${hours.toString().padStart(2, '0')}:${mins.toString().padStart(2, '0')}:${secs.toString().padStart(2, '0')}`
-  }
 
   const handleRegister = async () => {
     setActionError('')
     setActionNotice('')
     setBusy(true)
     try {
-      await api.post(`/contests/${slug}/register`)
+      const response = await api.post(`/contests/${slug}/register`)
+      if (response.data?.ok !== true || response.data?.status !== 'REGISTERED') throw new Error('Registration not confirmed')
       setActionNotice('Successfully registered for contest!')
       await fetchContest()
-    } catch (err: any) {
-      setActionError(err?.response?.data?.message ?? 'Registration failed')
+    } catch (err) {
+      setActionError(registrationErrorMessage(isAxiosError(err) ? err.response?.data?.error?.code : undefined))
     } finally {
       setBusy(false)
     }
@@ -283,11 +264,12 @@ export default function ContestDetailPage() {
     setActionNotice('')
     setBusy(true)
     try {
-      await api.post(`/contests/${slug}/withdraw`)
+      const response = await api.post(`/contests/${slug}/withdraw`)
+      if (response.data?.ok !== true || response.data?.status !== 'WITHDRAWN') throw new Error('Withdrawal not confirmed')
       setActionNotice('Successfully withdrawn from contest')
       await fetchContest()
-    } catch (err: any) {
-      setActionError(err?.response?.data?.message ?? 'Withdrawal failed')
+    } catch (err) {
+      setActionError(registrationErrorMessage(isAxiosError(err) ? err.response?.data?.error?.code : undefined))
     } finally {
       setBusy(false)
     }
@@ -375,137 +357,64 @@ export default function ContestDetailPage() {
     }
   }
 
-  if (loading) {
-    return (
-      <div className="flex items-center justify-center py-24 text-muted-foreground">
-        Loading contest details...
-      </div>
-    )
-  }
+  if (loading) return <div className={styles.wrap}><p className={styles.state} role="status">Loading contest details…</p></div>
+  if (detailError || !contest) return (
+    <div className={styles.wrap}><div className={styles.state}>
+      <p role="alert">{detailError || 'Contest details could not be verified.'}</p>
+      <button type="button" className={styles.textAction} onClick={()=>{setLoading(true);void fetchContest()}}>Retry contest details</button>
+      <Link href="/contests" className={styles.textAction}>Back to contest schedule</Link>
+    </div></div>
+  )
 
-  if (!contest) {
-    return (
-      <div className="flex items-center justify-center py-24 text-muted-foreground">
-        Contest not found.
-      </div>
-    )
-  }
-
+  const status = schedulePhase(contest, serverNow)
+  const registration = registrationState(contest, serverNow, user)
   const isSealed = status === 'upcoming' && contest.problems.length === 0
 
   return (
-    <div className="max-w-6xl mx-auto px-4 py-8 space-y-6">
-      {/* Action alerts */}
+    <div className={styles.detailWrap}>
+      <Link href="/contests" className={styles.back}>← Contest schedule</Link>
       {actionError && (
-        <div className="p-4 rounded-xl bg-destructive/15 border border-destructive text-destructive text-sm font-medium flex items-center justify-between">
-          <span>{actionError}</span>
-          <button onClick={() => setActionError('')} className="text-xs hover:underline">
-            Dismiss
-          </button>
-        </div>
+        <div className={styles.feedback} role="alert"><span>{actionError}</span><button type="button" onClick={()=>setActionError('')}>Dismiss</button></div>
       )}
       {actionNotice && (
-        <div className="p-4 rounded-xl bg-green-500/15 border border-green-500 text-green-600 dark:text-green-400 text-sm font-medium flex items-center justify-between">
-          <span>{actionNotice}</span>
-          <button onClick={() => setActionNotice('')} className="text-xs hover:underline">
-            Dismiss
-          </button>
-        </div>
+        <div className={styles.feedback} role="status"><span>{actionNotice}</span><button type="button" onClick={()=>setActionNotice('')}>Dismiss</button></div>
       )}
-
-      {/* Header card */}
-      <div className="bg-card border border-border rounded-2xl p-6 shadow-sm">
-        <div className="flex flex-col md:flex-row md:items-center justify-between gap-4 border-b border-border pb-6">
-          <div className="space-y-2">
-            <div className="flex flex-wrap items-center gap-2">
-              <h1 className="text-2xl md:text-3xl font-bold">{contest.title}</h1>
-              {contest.isRated ? (
-                <span className="text-xs px-2.5 py-0.5 rounded-full bg-primary/10 text-primary font-semibold">
-                  Rated
-                </span>
-              ) : (
-                <span className="text-xs px-2.5 py-0.5 rounded-full bg-muted text-muted-foreground font-semibold">
-                  Unrated
-                </span>
-              )}
-              <span className="text-xs px-2 py-0.5 rounded font-mono font-medium uppercase bg-secondary text-secondary-foreground">
-                {contest.format}
-              </span>
-            </div>
-            <p className="text-sm text-muted-foreground max-w-2xl">{contest.description}</p>
-          </div>
-
-          <div className="flex flex-col sm:flex-row items-center gap-3">
-            <div
-              className={cn(
-                'px-4 py-2 rounded-xl font-mono text-base font-bold flex items-center gap-2',
-                status === 'running'
-                  ? 'bg-green-500/10 text-green-600 dark:text-green-400 border border-green-500/20'
-                  : status === 'upcoming'
-                    ? 'bg-blue-500/10 text-blue-600 dark:text-blue-400 border border-blue-500/20'
-                    : 'bg-muted text-muted-foreground'
-              )}
-            >
-              <Clock className="w-4 h-4" />
-              <span>
-                {status === 'upcoming'
-                  ? `Starts: ${timeLeft}`
-                  : status === 'running'
-                    ? `Ends: ${timeLeft}`
-                    : 'Ended'}
-              </span>
-            </div>
-
-            {/* Registration button */}
-            {!contest.isRegistered ? (
-              <button
-                onClick={handleRegister}
-                disabled={busy || status === 'ended'}
-                className="px-5 py-2 rounded-xl bg-primary text-primary-foreground font-semibold text-sm hover:bg-primary/90 transition-colors shadow-sm disabled:opacity-50"
-              >
-                {busy ? 'Registering...' : 'Register for Contest'}
-              </button>
-            ) : (
-              <div className="flex items-center gap-2">
-                <span className="inline-flex items-center gap-1 px-3 py-1.5 rounded-xl bg-green-500/10 text-green-600 dark:text-green-400 font-medium text-xs border border-green-500/20">
-                  <CheckCircle2 className="w-4 h-4" /> Registered
-                </span>
-                {status === 'upcoming' && (
-                  <button
-                    onClick={handleWithdraw}
-                    disabled={busy}
-                    className="text-xs text-muted-foreground hover:text-destructive underline"
-                  >
-                    Withdraw
-                  </button>
-                )}
-              </div>
-            )}
-          </div>
+      <header className={styles.detailHeader}>
+        <div className={styles.detailCopy}>
+          <span className={styles.kicker}>Global contest · {statusLabel[contest.status]}</span>
+          <h1>{contest.title}</h1>
+          <p>{contest.description||'Published competitive programming event.'}</p>
+          <div className={styles.detailTags}><span>{contest.isRated?'Rated contest':'Unrated contest'}</span><span>{contest.participantCount} / {contest.capacity} registered</span></div>
         </div>
-
-        <div className="pt-4 flex flex-wrap items-center justify-between text-xs text-muted-foreground gap-4">
-          <div className="flex items-center gap-6">
-            <span>Start: {new Date(contest.startTime).toLocaleString()}</span>
-            <span>End: {new Date(contest.endTime).toLocaleString()}</span>
-            <span>
-              Capacity: {contest.participantCount} / {contest.capacity}
-            </span>
-          </div>
-          {contest.freezeAt && (
-            <div className="flex items-center gap-1.5 text-amber-600 dark:text-amber-400 font-medium">
-              <ShieldCheck className="w-4 h-4" />
-              Scoreboard freeze: {new Date(contest.freezeAt).toLocaleTimeString()}
-            </div>
-          )}
-        </div>
-      </div>
+        <section className={styles.entry} aria-labelledby="entry-title">
+          <span className={styles.kicker}>Your entry</span><h2 id="entry-title">Registration</h2>
+          {registration==='registered'?(
+            <><p className={styles.registered}><CheckCircle2 size={18} aria-hidden="true"/> Registered</p>
+              {canRequestWithdrawal(contest,serverNow)?<button type="button" onClick={handleWithdraw} disabled={busy} className={styles.heroSecondary}>Withdraw</button>:<p>Withdrawal is not currently available.</p>}</>
+          ):registration==='closed'?<p>Registration is closed.</p>
+          :registration==='not-open'?<p>Registration has not opened yet.</p>
+          :registration==='sign-in'?<Link className={styles.heroPrimary} href="/login">Sign in to register</Link>
+          :registration==='verify'?<p>Verify your email before registering for contests.</p>
+          :registration==='capacity'?<p>Listed capacity is reached. Refresh to check availability.</p>
+          :<button type="button" onClick={handleRegister} disabled={busy} className={styles.heroPrimary}>{busy?'Registering...':'Register for Contest'}</button>}
+          <p className={styles.entryNote}>Verified account, capacity and applicable rating division are checked by the server at registration. No entry is guaranteed before confirmation.</p>
+        </section>
+      </header>
+      <section className={styles.schedule} aria-label="Published contest schedule">
+        <div><span>Contest starts</span><strong>{utcDate(contest.startTime)}</strong></div>
+        <div><span>Contest ends</span><strong>{utcDate(contest.endTime)}</strong></div>
+        <div><span>Registration opens</span><strong>{contest.registrationOpensAt?utcDate(contest.registrationOpensAt):'Not published'}</strong></div>
+        <div><span>Registration closes</span><strong>{contest.registrationClosesAt?utcDate(contest.registrationClosesAt):'Not published'}</strong></div>
+        <div><span>Scoreboard freeze</span><strong>{contest.freezeAt?utcDate(contest.freezeAt):'Not scheduled'}</strong></div>
+        <div><span>Server snapshot</span><strong>{utcDate(contest.serverTime)}</strong><button className={styles.refreshDetails} type="button" disabled={busy} onClick={()=>void fetchContest()}>Refresh details</button></div>
+      </section>
 
       {/* Tabs */}
-      <div className="flex items-center justify-between border-b border-border pb-2">
+      <div className="flex flex-wrap items-center justify-between gap-2 border-b border-border pb-2">
         <div className="flex gap-2">
           <button
             onClick={() => setActiveTab('problems')}
+            aria-pressed={activeTab === 'problems'}
             className={cn(
               'px-4 py-2 rounded-lg text-sm font-semibold transition-colors',
               activeTab === 'problems'
@@ -517,6 +426,7 @@ export default function ContestDetailPage() {
           </button>
           <button
             onClick={() => setActiveTab('standings')}
+            aria-pressed={activeTab === 'standings'}
             className={cn(
               'px-4 py-2 rounded-lg text-sm font-semibold transition-colors flex items-center gap-1.5',
               activeTab === 'standings'
@@ -548,11 +458,9 @@ export default function ContestDetailPage() {
               </div>
               <h2 className="text-xl font-bold">Problems are Sealed</h2>
               <p className="text-muted-foreground text-sm max-w-md mx-auto">
-                Problem statements, test sets, and constraints are cryptographically sealed. They
-                will automatically be unlocked at {new Date(contest.startTime).toLocaleTimeString()}
-                .
+                Problem statements are not released before the scheduled start. The server controls access for eligible registered competitors. Refresh details after {utcDate(contest.startTime)}.
               </p>
-              <div className="font-mono text-2xl font-bold text-primary">{timeLeft}</div>
+              <button type="button" onClick={()=>void fetchContest()} className={styles.textAction}>Refresh details</button>
             </div>
           ) : contest.problems.length === 0 ? (
             <div className="bg-card border border-border rounded-2xl p-12 text-center text-muted-foreground">
